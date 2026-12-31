@@ -7,6 +7,10 @@ name: RustDive desktop host preflight
         description: Exercise Frame Tap with the pinned Windows preview and owned GDI paints; not Windows 11 acceptance
         type: boolean
         default: false
+      build_owned_frame_tap:
+        description: Build the checkout instead of fetching the pinned older preview (requires owned_frame_tap)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,7 +38,7 @@ jobs:
   windows-owned-frame-tap:
     if: inputs.owned_frame_tap
     runs-on: windows-2022
-    timeout-minutes: 8
+    timeout-minutes: 18
     permissions:
       contents: read
       actions: read
@@ -46,24 +50,48 @@ jobs:
         with:
           python-version: '3.11'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !inputs.build_owned_frame_tap }}
         with:
           github-token: ${{ github.token }}
           repository: DrGekoz/RustDive
           run-id: 52960229090
           name: rustdive-windows-x64-preview
           path: ${{ runner.temp }}/rustdive-frame-tap-package
+      - name: Build the exact Windows checkout for the foreground witness
+        if: inputs.build_owned_frame_tap
+        shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.100.1-x86_64-pc-windows-msvc build --locked --bin deskdive
+          exit $LASTEXITCODE
       - name: Bind exact preview binary and run the owned-window witness
         shell: pwsh
+        env:
+          BUILD_OWNED_FRAME_TAP: ${{ inputs.build_owned_frame_tap }}
         run: |
-          $folder = Join-Path $env:RUNNER_TEMP 'rustdive-frame-tap-package'
-          $manifest = Get-Content (Join-Path $folder 'rustdive-package-verification.json') -Raw | ConvertFrom-Json
-          if ($manifest.source -cne '996d85d43e5ade497e9206d1c6a24ad51a908cb3' -or $manifest.signed -ne $false) { throw 'Unexpected source or signing state' }
-          $archive = Join-Path $folder 'rustdive-x86_64-pc-windows-msvc.zip'
-          if ((Get-FileHash $archive).Hash.ToLowerInvariant() -cne 'a36cd6e098604e14680b615a1f61fb8b943d463f8ecfaa84ec15b7004323c716') { throw 'Preview archive changed' }
-          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $folder 'bin')
+          if ($env:BUILD_OWNED_FRAME_TAP -eq 'true') {
+            $exe = (Resolve-Path 'target/debug/deskdive.exe').Path
+            $hash = (Get-FileHash $exe).Hash.ToLowerInvariant()
+            $source = $env:GITHUB_SHA
+          } else {
+            $folder = Join-Path $env:RUNNER_TEMP 'rustdive-frame-tap-package'
+            $manifest = Get-Content (Join-Path $folder 'rustdive-package-verification.json') -Raw | ConvertFrom-Json
+            $source = '996d85d43e5ade497e9206d1c6a24ad51a908cb3'
+            if ($manifest.source -cne $source -or $manifest.signed -ne $false) { throw 'Unexpected source or signing state' }
+            $archive = Join-Path $folder 'rustdive-x86_64-pc-windows-msvc.zip'
+            if ((Get-FileHash $archive).Hash.ToLowerInvariant() -cne 'a36cd6e098604e14680b615a1f61fb8b943d463f8ecfaa84ec15b7004323c716') { throw 'Preview archive changed' }
+            Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $folder 'bin')
+            $exe = Join-Path $folder 'bin/RustDive.exe'
+            $hash = 'cc9cca1a5902e5fe79b7e71f825635400cf5a00fb45f1ee584756fe4195e8c89'
+          }
           python -I -m pip install --disable-pip-version-check --only-binary=:all: 'msgpack==1.2.1'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -I -B tools/rustdive_foreground_tap_smoke.py --exe (Join-Path $folder 'bin/RustDive.exe') --sha256 'cc9cca1a5902e5fe79b7e71f825635400cf5a00fb45f1ee584756fe4195e8c89' --report (Join-Path $env:RUNNER_TEMP 'rustdive-owned-frame-tap.json')
+          python -I -B tools/rustdive_foreground_tap_smoke.py --exe $exe --sha256 $hash --source $source --report (Join-Path $env:RUNNER_TEMP 'rustdive-owned-frame-tap.json')
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

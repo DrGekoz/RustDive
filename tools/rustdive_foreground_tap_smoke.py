@@ -259,6 +259,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe', type=Path, required=True)
     parser.add_argument('--sha256', required=True)
+    parser.add_argument('--source', required=True)
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     if (sys.platform != 'win32' or os.environ.get('GITHUB_ACTIONS') != 'true'
@@ -266,9 +267,11 @@ def main():
             or os.environ.get('RUNNER_ARCH') != 'X64' or sys.getwindowsversion().build != 20348):
         parser.error('foreground operations are restricted to a disposable GitHub-hosted Windows Server 2022 x64 runner')
     scratch = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
-    if not args.exe.is_absolute() or not args.report.is_absolute() or args.report.parent.resolve() != scratch:
+    if (not args.exe.is_absolute() or not args.report.is_absolute() or args.report.parent.resolve() != scratch
+            or not re.fullmatch(r'[0-9a-f]{40}', args.source)):
         parser.error('use an absolute binary path and a new receipt directly under RUNNER_TEMP')
     receipt = {'protocol': 'rustdive-owned-frame-tap-v1', 'acceptance_tasks': 0, 'inputs_sent': 0,
+               'source': args.source,
                'phase': 'artifact_identity', 'daemon_owned': False, 'hud_visible': False,
                'owned_foreground': False, 'owned_paints_seen': 0, 'owned_switch_witnessed': False,
                'revoked_after_switch': False, 'shutdown_witnessed': False, 'passed': False}
