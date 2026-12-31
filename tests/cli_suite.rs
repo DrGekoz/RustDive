@@ -4448,12 +4448,18 @@ fn boundary_edits_preserve_auto_routes_and_unrelated_settings() {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
+        // A dummy credential proves that inspection can resolve the auto route,
+        // not that a default runtime is authorized to contact a hosted model.
+        assert!(out.status.success(), "{out:?}");
         assert!(
-            out.status.success() && !stderr.contains("No brain selected"),
+            stderr.contains("No brain selected. Use a local route"),
             "{out:?}"
         );
         assert!(
-            stderr.contains("task_kind=plan") && stderr.contains("blocked_regions=1"),
+            stderr.contains("task_kind=plan")
+                && stderr.contains("private_apps=1")
+                && stderr.contains("blocked_apps=1")
+                && stderr.contains("blocked_regions=1"),
             "{stderr}"
         );
         assert!(!stderr.contains("fixture") && !stderr.contains("org.local."));
