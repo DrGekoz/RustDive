@@ -27,7 +27,7 @@ use tokio::{
 
 fn tap_gate(stage: &'static str) {
     // Only stable stage names: never log window identities, text, or pixels.
-    tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:{stage}");
+    tracing::debug!(target: "deskdive::frame::rustdive_tap", "rd_tap_gate:{stage}");
 }
 
 impl DaemonServer {

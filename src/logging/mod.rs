@@ -454,6 +454,35 @@ mod tests {
     }
 
     #[test]
+    fn foreground_tap_stage_reaches_the_daemon_json_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tap.jsonl");
+        let flags = LogOverrides {
+            format: Some(LogFormat::Jsonl),
+            file: Some(path.clone()),
+            ..Default::default()
+        };
+        let (layer, guard) = prepare(
+            &LoggingSettings::default(),
+            &flags,
+            ProcessRole::Daemon,
+            Some(OsStr::new("warn,deskdive::frame::rustdive_tap=debug")),
+        )
+        .unwrap();
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+            let stage = "listener_connected";
+            tracing::debug!(target: "deskdive::frame::rustdive_tap", "rd_tap_gate:{stage}");
+            tracing::debug!(target: "rustdive::frame_tap", "old_target_not_admitted");
+        });
+        guard.shutdown();
+        let lines = tail(&path, 10).unwrap();
+        assert_eq!(lines.len(), 1);
+        let event: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(event["target"], "deskdive::frame::rustdive_tap");
+        assert_eq!(event["fields"]["message"], "rd_tap_gate:listener_connected");
+    }
+
+    #[test]
     fn invalid_env_notice_and_cli_fallback_are_independent_of_sink() {
         let dir = tempfile::tempdir().unwrap();
         let flags = LogOverrides {

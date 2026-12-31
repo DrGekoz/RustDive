@@ -32,6 +32,7 @@ PAINT_COLOR = runpy.run_path(str(HERE / 'rustdive_pc_fixture.py'))['paint_color'
 BIND, REQUIRE = PRE['bind'], SMOKE['require']
 BROKEN_PIPE = {109, 232, 233}
 MAX_FRAME = 1920 * 1080 * 3 + 4096
+TAP_LOG_TARGET = 'deskdive::frame::rustdive_tap'
 TAP_STAGES = frozenset('''
     listener_connected listener_error local_admission handoff_active entry_not_clear
     hud_evidence_missing pin_changed coverage_changed handoff_at_subscribe
@@ -53,7 +54,7 @@ def safe_tap_stages(raw):
             event = json.loads(line)
         except (ValueError, UnicodeError):
             continue
-        if not isinstance(event, dict) or event.get('target') != 'rustdive::frame_tap':
+        if not isinstance(event, dict) or event.get('target') != TAP_LOG_TARGET:
             continue
         fields = event.get('fields')
         message = fields.get('message') if isinstance(fields, dict) else None
@@ -217,7 +218,7 @@ max_fps = 15
         stack.callback(save_gate_receipts)
         child = SMOKE['Child'](stack, [str(exe), '--config', str(config), '--log-file', str(log_path),
                                       '--log-format', 'jsonl', 'daemon', 'run'],
-                               env | {'RUST_LOG': 'warn,rustdive::frame_tap=debug'})
+                               env | {'RUST_LOG': f'warn,{TAP_LOG_TARGET}=debug'})
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             REQUIRE(child.proc.poll() is None, 'daemon exited before readiness')

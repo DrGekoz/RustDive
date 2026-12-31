@@ -733,9 +733,9 @@ fn bind_listeners(
                     }
                     stream = async { taps.as_mut().unwrap().accept().await }, if taps.is_some() => {
                         if stream.is_ok() {
-                            tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:listener_connected");
+                            tracing::debug!(target: "deskdive::frame::rustdive_tap", "rd_tap_gate:listener_connected");
                         } else {
-                            tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:listener_error");
+                            tracing::debug!(target: "deskdive::frame::rustdive_tap", "rd_tap_gate:listener_error");
                         }
                         clients.spawn(server.clone().persistent(ConnectionScope::FrameTap,stream?));
                     }

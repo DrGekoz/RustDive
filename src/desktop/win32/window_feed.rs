@@ -149,7 +149,7 @@ impl ForegroundWindowFeed for Feed {
 pub(super) fn open(desktop: &Win32Desktop) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
     let desktop = desktop.clone();
     let pin = Arc::new(Pin::inspect(&desktop).map_err(|stage| {
-        tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:{stage}");
+        tracing::debug!(target: "deskdive::frame::rustdive_tap", "rd_tap_gate:{stage}");
         DesktopError::Cancelled
     })?);
     let (tx, rx) = mpsc::sync_channel::<oneshot::Sender<Sample>>(1);
