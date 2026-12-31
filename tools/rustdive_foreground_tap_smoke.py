@@ -32,6 +32,36 @@ PAINT_COLOR = runpy.run_path(str(HERE / 'rustdive_pc_fixture.py'))['paint_color'
 BIND, REQUIRE = PRE['bind'], SMOKE['require']
 BROKEN_PIPE = {109, 232, 233}
 MAX_FRAME = 1920 * 1080 * 3 + 4096
+TAP_STAGES = frozenset('''
+    listener_connected listener_error local_admission handoff_active entry_not_clear
+    hud_evidence_missing pin_changed coverage_changed handoff_at_subscribe
+    tap_stream_open_failed hud_verify_timeout hud_verify_refused window_open_refused
+    wgc_timeout wgc_refused binding_changed sharing_indicator_refused sharing_owner_refused
+    delivery_failed pin_dpi_unavailable pin_foreground_unavailable pin_app_unavailable
+    pin_pid_unavailable pin_lifetime_unavailable pin_class_unavailable pin_not_allowlisted
+    pin_affinity_or_iconic pin_dwm_bounds_unavailable pin_geometry_or_focus_changed
+    hud_visibility_or_layout hud_native_exclusion_unavailable
+'''.split())
+
+
+def safe_tap_stages(raw):
+    """Extract bounded codes only; never publish a log line or arbitrary field."""
+    stages = []
+    prefix = 'rd_tap_gate:'
+    for line in raw.splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if not isinstance(event, dict) or event.get('target') != 'rustdive::frame_tap':
+            continue
+        fields = event.get('fields')
+        message = fields.get('message') if isinstance(fields, dict) else None
+        if isinstance(message, str) and message.startswith(prefix) and message[len(prefix):] in TAP_STAGES:
+            stages.append(message[len(prefix):])
+            if len(stages) == 16:
+                break
+    return stages
 
 
 def frame_header(body, bounds, previous):
@@ -173,15 +203,21 @@ foreground_window = true
 max_fps = 15
 ''', encoding='ascii')
         receipt['phase'] = 'daemon_idle_and_hud'
-        child = SMOKE['Child'](stack, [str(exe), '--config', str(config), 'daemon', 'run'],
-                               env | {'RUST_LOG': 'warn,rustdive::frame_tap=debug'})
-
+        log_path = root / 'foreground-witness.jsonl'
         def save_gate_receipts():
-            # Use only the bounded stage token, never raw stderr or identifiers.
-            receipt['refusal_stages'] = [match[1] for line in child.err
-                                         if (match := re.search(r'rd_tap_gate:([a-z_]{1,48})\b', line))][:16]
-
+            # The resident daemon writes operational records to a file, not stderr.
+            # Read it after owned child cleanup and before deleting the private directory.
+            receipt['refusal_stages'] = []
+            if log_path.is_file():
+                with log_path.open('rb') as stream:
+                    raw = stream.read(256 * 1024 + 1)
+                receipt['diagnostic_log_read'] = len(raw) <= 256 * 1024
+                if receipt['diagnostic_log_read']:
+                    receipt['refusal_stages'] = safe_tap_stages(raw)
         stack.callback(save_gate_receipts)
+        child = SMOKE['Child'](stack, [str(exe), '--config', str(config), '--log-file', str(log_path),
+                                      '--log-format', 'jsonl', 'daemon', 'run'],
+                               env | {'RUST_LOG': 'warn,rustdive::frame_tap=debug'})
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             REQUIRE(child.proc.poll() is None, 'daemon exited before readiness')

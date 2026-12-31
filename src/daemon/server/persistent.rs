@@ -221,7 +221,8 @@ impl DaemonServer {
         let overlay = &self.0.overlay;
         let binding = connection.binding();
         let tap = Arc::new(Mutex::new(FrameTap::new(Default::default())));
-        let mut stream = TapStream::new(connection.clone(), stream, tap.clone())?;
+        let mut stream = TapStream::new(connection.clone(), stream, tap.clone())
+            .inspect_err(|_| tap_gate("tap_stream_open_failed"))?;
         let mut window = if self.0.frame_tap.foreground_window {
             // Monitor capture discovers its strategy while preparing the HUD.
             // A window tap must establish the same guard without any monitor capture.
