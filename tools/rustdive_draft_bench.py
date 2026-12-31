@@ -56,13 +56,14 @@ def child_env(scratch):
     return env
 
 
-def invoke(argv, cwd, env, timeout):
+def invoke(argv, cwd, env, timeout, *, context_bytes=None):
     row = {'argv': [str(x) for x in argv], 'started_utc': stamp(),
            'timing_start': 'immediately before subprocess.run',
            'timing_end': 'subprocess completion or timeout returned'}
+    stdin = {'stdin': subprocess.DEVNULL} if context_bytes is None else {'input': context_bytes}
     start = time.perf_counter_ns()
     try:
-        p = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        p = subprocess.run(argv, cwd=cwd, env=env, **stdin,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            timeout=timeout, check=False)
         row['duration_ms'] = elapsed(start)
@@ -123,6 +124,8 @@ def main():
     parser.add_argument('--exe', required=True, help='absolute path to deskdive executable')
     parser.add_argument('--endpoint', required=True, help='http://127.0.0.1:PORT/v1')
     parser.add_argument('--model', required=True, help='local model alias')
+    parser.add_argument('--context-source', choices=('file', 'stdin'), default='file',
+                        help='deliver the same diagnostic through a file or an explicit stdin pipe')
     parser.add_argument('--scratch', required=True, help='existing absolute scratch directory')
     parser.add_argument('--output', required=True, help='new absolute JSON path within scratch')
     parser.add_argument('--timeout', type=float, default=120, help='seconds per draft invocation (1-600)')
@@ -155,6 +158,7 @@ def main():
               'started_utc': stamp(), 'exe': str(exe.resolve()),
               'exe_sha256': hashlib.sha256(exe.read_bytes()).hexdigest(),
               'endpoint': args.endpoint, 'model': args.model, 'timeout_s': args.timeout,
+              'context_source': args.context_source,
               'python': sys.executable, 'python_version': sys.version,
               'no_submit_limit': 'submitted=false is a separate CLI response check, not independent OS-level proof of no side effect.',
               'expected_case_ids': ids, 'expected_count': len(ids),
@@ -194,16 +198,22 @@ def main():
                     record['acceptance'] = {'passed': False, 'reason': 'fixture diagnostic invalid'}
                     save()
                     continue
-                context = root / (case_id + '.txt')
-                context.write_text(diagnostic, encoding='utf-8')
                 instruction = ('Draft a short response identifying the exact diagnostic identifier or flag '
                                'and the next action. Preserve the identifier or flag verbatim. '
                                'Include this action verbatim: ' + action + '.')
                 argv = [str(exe), 'draft', '--provider', 'loopback', '--endpoint', args.endpoint,
-                        '--model', args.model, '--context-file', str(context),
-                        '--instruction', instruction, '--json']
+                        '--model', args.model, '--instruction', instruction, '--json']
+                context_bytes = diagnostic.encode('utf-8')
+                if args.context_source == 'file':
+                    context = root / (case_id + '.txt')
+                    context.write_bytes(context_bytes)
+                    argv.extend(['--context-file', str(context)])
+                    context_bytes = None
+                else:
+                    argv.append('--context-stdin')
                 record['instruction'] = instruction
-                record['acceptance'] = draft_check(invoke(argv, root, env, args.timeout), identifiers, action)
+                record['acceptance'] = draft_check(
+                    invoke(argv, root, env, args.timeout, context_bytes=context_bytes), identifiers, action)
                 if (record['acceptance']['process_error'] is not None
                         or record['acceptance']['returncode'] != 0):
                     infrastructure_failure = True
@@ -214,7 +224,11 @@ def main():
             for record in report['cases']:
                 if not record['acceptance']['passed']:
                     continue
-                row = draft_check(invoke(record['acceptance']['argv'], root, env, args.timeout),
+                fixture = record['diagnostic_cli']
+                context_bytes = ((fixture['stdout'] + fixture['stderr']).encode('utf-8')
+                                 if args.context_source == 'stdin' else None)
+                row = draft_check(invoke(record['acceptance']['argv'], root, env, args.timeout,
+                                         context_bytes=context_bytes),
                                   record['expected_identifiers'], record['expected_next_action'])
                 row['case_id'] = record['id']
                 report['timed_rows'].append(row)

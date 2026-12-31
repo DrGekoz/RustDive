@@ -12,5 +12,6 @@
 - Added a live Kev/Win32 adapter witness and published separate acceptance and repeated delivery timings. Native owner routing remains a separate acceptance gate.
 - Added explicit UTF-8 stdin for draft context, with the same 48 KiB size limit as files. The draft still cannot type or submit, and invalid input cannot reach the provider.
 - Added an opt-in Win32 hardware check that verifies two independently painted frames through one capture session bound to an owned window. It does not enable continuous capture in the product.
+- Added an explicit-pipe mode to the draft benchmark and published the independently checked pass counts and missing diagnostic identifiers.
 
 For releases before the fork, see [DeskDive upstream](https://github.com/lymvista/DeskDive/releases).

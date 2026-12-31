@@ -37,6 +37,8 @@ The draft benchmark uses 12 distinct diagnostics from isolated Python commands. 
 py -3 tools/rustdive_draft_bench.py --exe "$PWD/target/debug/deskdive.exe" --endpoint http://127.0.0.1:8080/v1 --model local-text --scratch C:/scratch --output C:/scratch/draft-results.json --timeout 20
 ```
 
+Append `--context-source stdin` and use a new report path to exercise the explicit pipe instead of the context file. Both modes supply the same UTF-8 diagnostic bytes without Windows newline translation by the benchmark.
+
 Each draft is asked to preserve a diagnostic and an explicitly requested action verbatim. Accepted cases are re-run once for timing; the report keeps failed cases and raw timings, including the slowest passing rerun. Timing is from immediately before starting the CLI process until it returns; model startup and diagnostic generation are separate. `submitted: false` is CLI evidence, not an independent observation of a terminal. This benchmark does not read the live terminal or type into it.
 
 The local Parakeet fixture accepts a real 16 kHz mono PCM16 WAV. Specify its expected transcript to require validation of both the final and a two-word interim. Model loading and decoding are measured separately.
