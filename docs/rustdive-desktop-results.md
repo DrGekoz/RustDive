@@ -31,3 +31,18 @@ Both the product's semantic observation and the independent title witness agreed
 ## Native miss to CUA: separate fixture measurement
 
 [Passed on the isolated Windows Server 2022 desktop](https://github.com/DrGekoz/RustDive/actions/runs/52912405063) at `257b8b73b153003eebeac9cabe5866b2015052ad`, with CUA Driver 0.84.0 and a deterministic loopback chooser. One Win32 `WM_COMMAND` arrived at the exact fixture control after a native miss. From the action request, the independent control received the click in 206.1285 ms and the MCP reply arrived in 387.8607 ms. This was one fixture sample, not an application task, a latency distribution, or a live Kev run.
+
+## Native owner fallback: repeated fixture benchmark
+
+[Passed on the isolated Windows Server 2022 x64 runner](https://github.com/DrGekoz/RustDive/actions/runs/52918418300) (build 20348, RustDive `4c3ba4387aded318309e50fdd295b45d82f47262`, unoptimized dev executable with debug symbols disabled). The two Win32 controls passed the untimed acceptance first, then 20/20 timed trials passed (10 per control, order alternated in pairs). See the [raw evidence JSON](evidence/rustdive-owner-fixture-52918418300.json) or run the preflight workflow on `bench/owner-latencies` with `owner_bench=true`.
+
+| Measure | Samples | p50 (ms) | p95 (ms) | Max (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Action request to exact Win32 click receipt | 20 | 144.03 | 147.98 | 149.32 |
+| Action request to MCP reply | 20 | 339.68 | 361.07 | 365.21 |
+
+Each trial created a fresh RustDive process and used the real pinned CUA Driver 0.84.0. The driver starts after the action request. The initial observation, startup of the fixture and RustDive, and the 350 ms duplicate-watch interval are outside both measurements. The fixture checked exactly one `WM_COMMAND`; RustDive's own log attested that the fallback was admitted after a native miss. Quantiles use nearest rank and were recalculated from the raw artifact. The chooser was a deterministic loopback fixture, not live Kev. The earlier attempt stopped before input due to a Windows environment-key mismatch; it produced no samples. This benchmark is not timed acceptance for any real-app corpus case.
+
+## Windows 11 host availability
+
+The [Windows 11 ARM64 preflight](https://github.com/DrGekoz/RustDive/actions/runs/52918002790) identified Windows 11 Enterprise build 26200, a readable input desktop and a matching console session. Its owned fixture did not get foreground. The test stopped without capturing frames or sending input. This result is host availability only; it does not contradict the successful Windows Server 2022 pilots or establish Windows 11 release acceptance.

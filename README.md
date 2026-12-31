@@ -75,6 +75,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Additional verified smoke | Observed result |
 | --- | --- |
 | Windows Rust suites, Parakeet enabled | Serially launched reruns: 978 library and 12 binary tests passed, 0 failed; 14 opt-ins were skipped by the library suite. One earlier run hit an intermittent BrokenPipe in an inherited subprocess test. |
+| [Cross-platform source-preview CI](https://github.com/DrGekoz/RustDive/actions/runs/52915757312) | Windows, macOS and Linux passed on PR #1; one macOS test passed on retry. Not a desktop acceptance run. |
 | Windows strict Clippy, all targets with Parakeet enabled | Passed with warnings treated as errors |
 | Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |
 | Draft CLI, 20 repeated requests, deterministic localhost responder | 20/20 returned the expected preview and `submitted: false`; 44.60 ms p50, 47.18 ms p95 (nearest rank), 1,769.23 ms max |
@@ -84,6 +85,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Draft CLI, same local model and 12 diagnostics, explicit stdin | 10/12 accepted; 9/10 timed reruns passed (332.84 ms median, 469.31 ms p95 and max, nearest rank). All 22 previews reported `submitted: false`. Acceptance missed `JSONDecodeError` and `KeyError`; one timed rerun missed `AttributeError`. No request timed out in the completed run. |
 | CUA Driver v0.84, one background Win32 fixture button | 323.01 ms from observation through post-dispatch re-observation; test chooser, independently witnessed exactly one `WM_COMMAND` |
 | [Hosted native miss to CUA Driver v0.84](https://github.com/DrGekoz/RustDive/actions/runs/52912405063) | One owned Win32 fixture click on Server 2022: 206.13 ms from request to the independent `WM_COMMAND`; 387.86 ms to the MCP reply. Used a deterministic chooser, not live Kev. |
+| [Repeated native-owner fallback benchmark](docs/rustdive-desktop-results.md#native-owner-fallback-repeated-fixture-benchmark) | 2/2 untimed acceptance checks, then 20/20 timed clicks on Server 2022. Independent click: 144.03 ms p50, 147.98 ms p95. MCP reply: 339.68 ms p50, 361.07 ms p95. Deterministic chooser, not live Kev. |
 | [CUA Driver v0.84 + live local Kev-0.8B](docs/rustdive-cua-benchmark.md), two background Win32 fixture controls | 2/2 acceptance effects and 20/20 timed reruns. Independent click receipt: 188.43 ms p50, 194.14 ms p95, 200.11 ms max (nearest rank). |
 | Parakeet Unified EN 0.6B Q8 CPU, one 2,475 ms WAV | Correct transcript; first two recognized words after 1,040 ms of fed audio and 1,054.34 ms of decode time; full decode 4,219.62 ms, excluding 492.44 ms model load |
 | Windows Graphics Capture, four opt-in monitor checks | 4/4 passed on the serial rerun (2.76 s total). The sequential check timed out in an earlier run; the rerun does not establish a continuous active-window feed. |
@@ -99,7 +101,7 @@ Set-Content -Path local-bench.toml -Value 'version = 2'
 .\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
 ```
 
-The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. [Two real Edge pilots passed](docs/rustdive-desktop-results.md) on the hosted Windows Server 2022 desktop: follow a local link and go back (RD-083), and edit and reset an offline form (RD-089). Edge independently reported the expected result in both cases. These are untimed pilots, not Windows 11 acceptance or a corpus score. **The full 100-task acceptance and timed rerun are still open.**
+The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. [Two real Edge pilots passed](docs/rustdive-desktop-results.md) on the hosted Windows Server 2022 desktop: follow a local link and go back (RD-083), and edit and reset an offline form (RD-089). These untimed pilots are not Windows 11 acceptance or a corpus score. The [hosted Windows 11 ARM64 check](https://github.com/DrGekoz/RustDive/actions/runs/52918002790) found a readable input desktop, but Windows did not grant foreground to the owned window. No input was sent. **The full 100-task acceptance and timed rerun are still open.**
 
 The [release acceptance contract](docs/rustdive-acceptance.md) also tracks continuous active-window streaming, live mic and physical takeover, and terminal insertion. These are not release-verified. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 
