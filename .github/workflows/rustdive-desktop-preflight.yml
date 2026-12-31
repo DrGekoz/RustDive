@@ -2,12 +2,18 @@ name: RustDive desktop host preflight
 
 "on":
   workflow_dispatch:
+    inputs:
+      owned_frame_tap:
+        description: Exercise Frame Tap with the pinned Windows preview and owned GDI paints; not Windows 11 acceptance
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows-host:
+    if: ${{ !inputs.owned_frame_tap }}
     runs-on: windows-2022
     timeout-minutes: 5
     defaults:
@@ -24,3 +30,45 @@ jobs:
         run: python -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py
       - name: Verify Windows grants foreground to an owned fixture (no input)
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+
+  windows-owned-frame-tap:
+    if: inputs.owned_frame_tap
+    runs-on: windows-2022
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          repository: DrGekoz/RustDive
+          run-id: 52960229090
+          name: rustdive-windows-x64-preview
+          path: ${{ runner.temp }}/rustdive-frame-tap-package
+      - name: Bind exact preview binary and run the owned-window witness
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'rustdive-frame-tap-package'
+          $manifest = Get-Content (Join-Path $folder 'rustdive-package-verification.json') -Raw | ConvertFrom-Json
+          if ($manifest.source -cne '996d85d43e5ade497e9206d1c6a24ad51a908cb3' -or $manifest.signed -ne $false) { throw 'Unexpected source or signing state' }
+          $archive = Join-Path $folder 'rustdive-x86_64-pc-windows-msvc.zip'
+          if ((Get-FileHash $archive).Hash.ToLowerInvariant() -cne 'a36cd6e098604e14680b615a1f61fb8b943d463f8ecfaa84ec15b7004323c716') { throw 'Preview archive changed' }
+          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $folder 'bin')
+          python -I -m pip install --disable-pip-version-check --only-binary=:all: 'msgpack==1.2.1'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B tools/rustdive_foreground_tap_smoke.py --exe (Join-Path $folder 'bin/RustDive.exe') --sha256 'cc9cca1a5902e5fe79b7e71f825635400cf5a00fb45f1ee584756fe4195e8c89' --report (Join-Path $env:RUNNER_TEMP 'rustdive-owned-frame-tap.json')
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: rustdive-owned-frame-tap-witness
+          path: ${{ runner.temp }}/rustdive-owned-frame-tap.json
+          if-no-files-found: warn
+          retention-days: 14

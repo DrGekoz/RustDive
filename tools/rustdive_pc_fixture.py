@@ -8,14 +8,20 @@ import ctypes as C
 from ctypes import wintypes as W
 import json
 import os
+from pathlib import Path
 import sys
 import time
+
+
+def paint_color(index):
+    return (24 + index * 9, 229 - index * 8, 40 + index * 7)
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--token', required=True)
     p.add_argument('--background', action='store_true')
+    p.add_argument('--paint-request', type=Path, help='read a disposable test paint index (0-20)')
     args = p.parse_args()
     if os.name != 'nt':
         p.error('Windows only')
@@ -51,8 +57,28 @@ def main():
     api(u, 'DispatchMessageW', LRESULT, [C.POINTER(W.MSG)])
     api(u, 'PostQuitMessage', None, [C.c_int])
     api(u, 'DestroyWindow', W.BOOL, [W.HWND])
+    if args.paint_request:
+        if not args.paint_request.is_absolute() or not args.paint_request.parent.is_dir():
+            p.error('paint request must be in an absolute disposable directory')
+        g = C.WinDLL('gdi32', use_last_error=True)
+        api(g, 'CreateSolidBrush', W.HANDLE, [W.DWORD])
+        api(g, 'DeleteObject', W.BOOL, [W.HANDLE])
+        api(u, 'FillRect', C.c_int, [W.HDC, C.POINTER(W.RECT), W.HANDLE])
+        api(u, 'GetClientRect', W.BOOL, [W.HWND, C.POINTER(W.RECT)])
+        api(u, 'InvalidateRect', W.BOOL, [W.HWND, C.POINTER(W.RECT), W.BOOL])
+        api(u, 'SetTimer', C.c_size_t, [W.HWND, C.c_size_t, W.UINT, W.LPVOID])
+        api(u, 'SetFocus', W.HWND, [W.HWND])
+        api(u, 'GetForegroundWindow', W.HWND, [])
+
+        class PaintStruct(C.Structure):
+            _fields_ = [('hdc', W.HDC), ('erase', W.BOOL), ('rect', W.RECT),
+                        ('restore', W.BOOL), ('update', W.BOOL), ('reserved', C.c_byte * 32)]
+
+        api(u, 'BeginPaint', W.HDC, [W.HWND, C.POINTER(PaintStruct)])
+        api(u, 'EndPaint', W.BOOL, [W.HWND, C.POINTER(PaintStruct)])
     buttons = {}
     count = 0
+    paint_index, emitted_paint, switched = 0, 0, False
 
     def emit(kind, **fields):
         print(json.dumps(dict(event=kind, token=args.token, pid=os.getpid(),
@@ -60,7 +86,40 @@ def main():
 
     @WNDPROC
     def proc(hwnd, msg, wp, lp):
-        nonlocal count
+        nonlocal count, paint_index, emitted_paint, switched
+        if args.paint_request and msg == 0x0113 and wp == 1:
+            try:
+                with args.paint_request.open('rb') as f:
+                    requested = f.read(7)
+                if requested.isdigit() and paint_index < int(requested) <= 20:
+                    paint_index = int(requested)
+                    u.InvalidateRect(hwnd, None, False)
+                if requested == b'switch' and not switched and u.GetForegroundWindow() == hwnd:
+                    switched = True
+                    second_title = title + ' switch'
+                    second = create(0, cls, second_title, 0x00CF0000, 160, 160, 500, 210,
+                                    None, None, instance, None)
+                    if second:
+                        u.ShowWindow(second, 1)
+                        u.SetForegroundWindow(second)
+                        emit('switched', hwnd=int(second), title=second_title)
+            except OSError:
+                pass
+            return 0
+        if args.paint_request and msg == 0x000F:
+            ps, rect = PaintStruct(), W.RECT()
+            dc = u.BeginPaint(hwnd, C.byref(ps))
+            r, g1, b = paint_color(paint_index)
+            brush = g.CreateSolidBrush(r | (g1 << 8) | (b << 16))
+            painted = bool(dc and brush and u.GetClientRect(hwnd, C.byref(rect))
+                           and u.FillRect(dc, C.byref(rect), brush))
+            if brush:
+                g.DeleteObject(brush)
+            u.EndPaint(hwnd, C.byref(ps))
+            if painted and paint_index != emitted_paint:
+                emitted_paint = paint_index
+                emit('painted', hwnd=int(hwnd), paint=paint_index)
+            return 0
         button_id = wp & 0xffff
         if msg == 0x0111 and (wp >> 16) == 0 and buttons.get(button_id) == lp:
             count += 1
@@ -101,6 +160,12 @@ def main():
     if not args.background:
         # Request focus only for this process's own top-level window. The OS may refuse.
         u.SetForegroundWindow(hwnd)
+    if args.paint_request:
+        if not args.background:
+            # Focus an ordinary owned control; do not simulate key or mouse input.
+            u.SetFocus(buttons[1001])
+        if not u.SetTimer(hwnd, 1, 30, None):
+            raise C.WinError(C.get_last_error())
     emit('ready', hwnd=int(hwnd), buttons=buttons, title=title)
     message = W.MSG()
     while True:
