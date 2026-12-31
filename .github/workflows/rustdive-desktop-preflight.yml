@@ -278,7 +278,9 @@ jobs:
           if ($entry.Count -ne 1) { throw 'Expected exactly one WindowsTerminal.exe' }
           $sig = Get-AuthenticodeSignature -LiteralPath $entry[0].FullName
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') { throw 'Unverified Microsoft executable' }
-          if ($entry[0].VersionInfo.FileVersion -ne '1.25.3551.0') { throw 'Wrong Terminal file version' }
+          # GitHub's release tag and the signed PE's fixed file version are different identifiers.
+          if ($entry[0].VersionInfo.FileVersion -cne '1.25.2612.21001') { throw 'Wrong Terminal file version for the pinned archive' }
+          Write-Output 'Verified Microsoft Terminal tag v1.25.3551.0, PE file version 1.25.2612.21001'
           $portable = Join-Path $entry[0].DirectoryName '.portable'
           if (!(Test-Path -LiteralPath $portable -PathType Leaf)) { New-Item -ItemType File -Path $portable | Out-Null }
           "RUSTDIVE_TEST_TERMINAL=$($entry[0].FullName)" >> $env:GITHUB_ENV
