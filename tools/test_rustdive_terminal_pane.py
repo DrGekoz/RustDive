@@ -1,7 +1,7 @@
 """Fail-closed contract for the independent Windows Terminal pane witness."""
 import unittest
 
-from rustdive_terminal_pane import admit_observation, qualifies_runner, record_uia_stages
+from rustdive_terminal_pane import admit_observation, qualifies_runner, record_uia_stages, split_observation
 
 
 class TerminalPaneTests(unittest.TestCase):
@@ -24,6 +24,19 @@ class TerminalPaneTests(unittest.TestCase):
                 self.assertFalse(admit_observation(dict(seen, **{key: bad})))
         self.assertFalse(admit_observation(dict(seen, matches=True)))
         self.assertFalse(admit_observation(dict(seen, raw_context='not allowed')))
+
+    def test_fragment_metrics_cannot_admit_a_pane_or_expose_text(self):
+        diagnostic = dict(owner_matches=True, matches=0, focused_matches=0, runtime_id_present=True,
+                          exact_text_matches=False, exact_pane_input_surface=False, complete=True,
+                          marker_fragment_seen=True, diagnostic_fragment_seen=True, expected_substring_seen=True,
+                          ranges_read=2, max_range_units=140)
+        receipt, ranges = split_observation(diagnostic)
+        self.assertFalse(admit_observation(receipt))
+        self.assertTrue(ranges['expected_substring_seen'])
+        for mutation in (dict(text='private'), dict(ranges_read=True), dict(max_range_units=4097),
+                         dict(diagnostic_fragment_seen='raw')):
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, 'invalid visible range'):
+                split_observation(dict(diagnostic, **mutation))
 
     def test_host_gate_does_not_allow_the_live_desktop_or_a_different_os(self):
         env = dict(GITHUB_ACTIONS='true', CI='true', RUNNER_ENVIRONMENT='github-hosted',

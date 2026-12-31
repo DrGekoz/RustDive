@@ -25,6 +25,8 @@ FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-h
 RUNNERS = {'windows-2022': ('X64', 'win22', 0x8664),
            'windows-11-arm': ('ARM64', 'win11-vs2026-arm64', 0xaa64)}
 BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
+COUNTS = {'matches': 96, 'focused_matches': 96, 'ranges_read': 96 * 32, 'max_range_units': 4096}
+RANGE_FLAGS = {'marker_fragment_seen', 'diagnostic_fragment_seen', 'expected_substring_seen'}
 STAGES = (b'witness-started', b'native-uia-started', b'root-bound', b'focused-element-read',
           b'focused-descendant-bound', b'bounded-owned-tree', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
           b'next-range-bound', b'bounded-text-read', b'witness-finished')
@@ -69,6 +71,15 @@ def admit_observation(seen):
             and all(type(seen[k]) is int and seen[k] == 1 for k in ('matches', 'focused_matches')))
 
 
+def split_observation(payload):
+    require(isinstance(payload, dict) and set(payload) == BOOLEAN | COUNTS.keys() | RANGE_FLAGS
+            and all(type(payload[k]) is bool for k in BOOLEAN | RANGE_FLAGS)
+            and all(type(payload[k]) is int and 0 <= payload[k] <= limit for k, limit in COUNTS.items()),
+            'invalid visible range witness receipt')
+    admission_keys = BOOLEAN | {'matches', 'focused_matches'}
+    return ({k: payload[k] for k in admission_keys}, {k: v for k, v in payload.items() if k not in admission_keys})
+
+
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
@@ -78,6 +89,39 @@ def record_uia_stages(report, output):
     lines = (output or b'').splitlines()
     report['uia_stages'] = [s.decode('ascii') for s in STAGES if b'RD-STAGE:'+s in lines]
     return [line for line in lines if line.startswith(b'{')]
+
+
+class Coord(c.Structure):
+    _fields_ = [('x', c.c_short), ('y', c.c_short)]
+
+
+class ConsoleInfo(c.Structure):
+    _fields_ = [('size', Coord), ('cursor', Coord), ('attributes', w.WORD),
+                ('window', c.c_short * 4), ('max_window', Coord)]
+
+
+def owned_console_readback(kernel, handle, expected):
+    """Read exactly the test child's console; no content is emitted to a receipt."""
+    info_call = kernel.GetConsoleScreenBufferInfo
+    info_call.argtypes, info_call.restype = (w.HANDLE, c.POINTER(ConsoleInfo)), w.BOOL
+    row_read = kernel.ReadConsoleOutputCharacterW
+    row_read.argtypes, row_read.restype = (w.HANDLE, w.LPWSTR, w.DWORD, Coord, c.POINTER(w.DWORD)), w.BOOL
+    info = ConsoleInfo()
+    if not info_call(handle, c.byref(info)):
+        return {'available': False}
+    left, top, right, bottom = info.window
+    width, height = right-left+1, bottom-top+1
+    if not (0 <= left <= right < info.size.x and 0 <= top <= bottom < info.size.y
+            and 1 <= width <= 240 and 1 <= height <= 100):
+        return {'available': False}
+    count = w.DWORD()
+    buf = c.create_unicode_buffer(width+1)
+    matches = 0
+    for y in range(top, bottom+1):
+        if not row_read(handle, buf, width, Coord(left, y), c.byref(count)) or count.value != width:
+            return {'available': False}
+        matches += buf[:width].rstrip(' ') == expected
+    return {'available': True, 'columns': width, 'rows': height, 'exact_line_matches': matches}
 
 
 def source(directory):
@@ -93,16 +137,20 @@ def source(directory):
     require(re.fullmatch('[0-9a-f]{24}', nonce) is not None, 'invalid source nonce')
     mode = w.DWORD()
     require(bool(kernel.GetConsoleMode(kernel.GetStdHandle(-10 & 0xffffffff), c.byref(mode))), 'no console input handle')
-    require(bool(kernel.GetConsoleMode(kernel.GetStdHandle(-11 & 0xffffffff), c.byref(mode))), 'no console output handle')
+    output = kernel.GetStdHandle(-11 & 0xffffffff)
+    require(bool(kernel.GetConsoleMode(output, c.byref(mode))), 'no console output handle')
     failure = subprocess.run([sys.executable, '-I', '-B', '-c', 'raise ValueError("owned-diagnostic")'],
                              timeout=5, stdin=subprocess.DEVNULL, capture_output=True, check=False)
     expected = b'ValueError: owned-diagnostic'
     require(failure.returncode == 1 and failure.stderr.splitlines()[-1] == expected, 'wrong source diagnostic')
     # The witness must actually retrieve this line from a visible text range.
-    print(f'RUSTDIVE-TEXT-{nonce} {expected.decode("ascii")}', flush=True)
+    rendered = f'RUSTDIVE-TEXT-{nonce} {expected.decode("ascii")}'
+    print(rendered, flush=True)
+    console_readback = owned_console_readback(kernel, output, rendered)
     temporary = root / 'child-ready.tmp'
     temporary.write_text(json.dumps({'nonce': nonce, 'pid': os.getpid(), 'console': True,
-                                      'diagnostic_sha256': hashlib.sha256(expected).hexdigest()}), encoding='ascii')
+                                     'diagnostic_sha256': hashlib.sha256(expected).hexdigest(),
+                                     'console_readback': console_readback}), encoding='ascii')
     temporary.rename(root/'child-ready.json')
     deadline = time.monotonic() + 65
     while time.monotonic() < deadline and not root.joinpath('close-pane').is_file():
@@ -200,9 +248,19 @@ def run(args, report):
                     and child['diagnostic_sha256'] == hashlib.sha256(b'ValueError: owned-diagnostic').hexdigest(),
                     'independent console source receipt missing')
             report['console_source_verified'] = True
+            buffer = child['console_readback']
+            require(isinstance(buffer, dict) and (buffer == {'available': False}
+                    or (set(buffer) == {'available', 'columns', 'rows', 'exact_line_matches'} and buffer['available'] is True
+                        and all(type(buffer[k]) is int for k in ('columns', 'rows', 'exact_line_matches'))
+                        and 1 <= buffer['columns'] <= 240 and 1 <= buffer['rows'] <= 100
+                        and 0 <= buffer['exact_line_matches'] <= buffer['rows'])), 'invalid console readback receipt')
+            report['console_buffer_readback'] = buffer
+            # A child flush happens ahead of the UI renderer. Wait once; do not request focus.
+            time.sleep(1.0)
+            require(p.poll() is None and owned_windows(usr, enum_proc, p.pid, nonce) == [owned],
+                    'owned Terminal changed identity before observing')
             report['owned_foreground_before'] = usr.GetForegroundWindow() == owned[0]
-            if not report['owned_foreground_before']:
-                report['reason'] = 'owned Terminal did not gain normal foreground; pane read remains isolated and no input is possible'
+            require(report['owned_foreground_before'], 'owned Terminal did not gain normal foreground; no pane read or input possible')
             try:
                 query = subprocess.run([str(witness), str(owned[0]), str(p.pid),
                                         f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic', f'RUSTDIVE-ABSENT-{nonce}'],
@@ -215,12 +273,9 @@ def run(args, report):
             rows = record_uia_stages(report, query.stdout)
             require(query.returncode == 0 and 0 < len(query.stdout) <= 2048, 'visible range witness did not produce a receipt')
             require(len(rows) == 1, 'visible range witness did not produce exactly one receipt')
-            observed = json.loads(rows[0])
-            require(isinstance(observed, dict) and set(observed) == BOOLEAN | {'matches', 'focused_matches'}
-                    and all(type(observed[k]) is bool for k in BOOLEAN)
-                    and all(type(observed[k]) is int and 0 <= observed[k] <= 96 for k in ('matches', 'focused_matches')),
-                    'invalid visible range witness receipt')
+            observed, diagnostics = split_observation(json.loads(rows[0]))
             report['observed'] = observed
+            report['range_diagnostics'] = diagnostics
             report['scoped_visible_text_proven'] = bool(observed['owner_matches'] and observed['complete'] and observed['exact_text_matches'])
             report['owned_foreground_after'] = usr.GetForegroundWindow() == owned[0]
             report['bound_after_observe'] = p.poll() is None and owned_windows(usr, enum_proc, p.pid, nonce) == [owned]

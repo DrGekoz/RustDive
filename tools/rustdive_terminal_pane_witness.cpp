@@ -25,7 +25,9 @@ static void mark(const char* stage) {
 
 struct Observation {
     bool owner = false, runtime = false, absent = true, focus = false, complete = false;
+    bool marker_fragment_seen = false, diagnostic_fragment_seen = false, expected_substring_seen = false;
     int matches = 0, focused_matches = 0;
+    int ranges_read = 0, max_range_units = 0;
 };
 
 struct RuntimeId {
@@ -57,7 +59,7 @@ static void read_lines(std::wstring_view lines, std::wstring_view expected, std:
 }
 
 static bool read_ranges(IUIAutomationElement* element, std::wstring_view expected,
-                        std::wstring_view excluded, bool& positive, bool& absent) {
+                        std::wstring_view excluded, bool& positive, Observation& result) {
     ComPtr<IUIAutomationTextPattern> text;
     const HRESULT pattern = element->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&text));
     if (pattern == UIA_E_NOTSUPPORTED || pattern == E_NOINTERFACE) return true;
@@ -75,7 +77,17 @@ static bool read_ranges(IUIAutomationElement* element, std::wstring_view expecte
         mark(i == 0 ? "first-range-bound" : "next-range-bound");
         Text raw;
         if (FAILED(range->GetText(4097, &raw.value)) || !raw.value || SysStringLen(raw.value) > 4096) return false;
-        read_lines({raw.value, SysStringLen(raw.value)}, expected, excluded, positive, absent);
+        const auto units = static_cast<int>(SysStringLen(raw.value));
+        ++result.ranges_read;
+        if (units > result.max_range_units) result.max_range_units = units;
+        const std::wstring_view visible{raw.value, static_cast<size_t>(units)};
+        const auto separator = expected.find(L' ');
+        if (separator != std::wstring_view::npos) {
+            result.marker_fragment_seen |= visible.find(expected.substr(0, separator)) != std::wstring_view::npos;
+            result.diagnostic_fragment_seen |= visible.find(expected.substr(separator + 1)) != std::wstring_view::npos;
+        }
+        result.expected_substring_seen |= visible.find(expected) != std::wstring_view::npos;
+        read_lines(visible, expected, excluded, positive, result.absent);
     }
     if (count) mark("bounded-text-read");
     return true;
@@ -142,7 +154,7 @@ static void observe(HWND hwnd, DWORD pid, std::wstring_view expected, std::wstri
         if (FAILED(element->get_CurrentIsOffscreen(&hidden))) return;
         if (hidden) continue;
         bool positive = false;
-        if (!read_ranges(element.Get(), expected, excluded, positive, out.absent)) return;
+        if (!read_ranges(element.Get(), expected, excluded, positive, out)) return;
         if (positive) {
             ++out.matches;
             same = FALSE;
@@ -185,8 +197,12 @@ int wmain(int argc, wchar_t** argv) {
     }
     mark("witness-finished");
     std::printf("{\"owner_matches\":%s,\"matches\":%d,\"focused_matches\":%d,\"runtime_id_present\":%s,"
-                "\"exact_text_matches\":%s,\"exact_pane_input_surface\":%s,\"complete\":%s}\n",
+                "\"exact_text_matches\":%s,\"exact_pane_input_surface\":%s,\"complete\":%s,"
+                "\"marker_fragment_seen\":%s,\"diagnostic_fragment_seen\":%s,\"expected_substring_seen\":%s,"
+                "\"ranges_read\":%d,\"max_range_units\":%d}\n",
                 flag(r.owner), r.matches, r.focused_matches, flag(r.runtime),
-                flag(r.matches == 1 && r.absent), flag(r.focus), flag(r.complete));
+                flag(r.matches == 1 && r.absent), flag(r.focus), flag(r.complete),
+                flag(r.marker_fragment_seen), flag(r.diagnostic_fragment_seen), flag(r.expected_substring_seen),
+                r.ranges_read, r.max_range_units);
     return 0;
 }
