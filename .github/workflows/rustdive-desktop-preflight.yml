@@ -54,10 +54,15 @@ name: RustDive desktop host preflight
         required: true
         default: false
       terminal_pane:
-        description: "Read an owned Windows Terminal pane on Server 2022 without input (preflight only)"
+        description: "Read an owned Windows Terminal pane without input (preflight only)"
         type: boolean
         required: true
         default: false
+      terminal_host:
+        description: "Select a disposable Windows host for the read-only Terminal preflight"
+        type: choice
+        default: windows-2022
+        options: [windows-2022, windows-11-arm]
 
 permissions:
   contents: read
@@ -254,8 +259,10 @@ jobs:
           retention-days: 14
   terminal-pane-read:
     if: inputs.terminal_pane
-    runs-on: windows-2022
+    runs-on: ${{ inputs.terminal_host }}
     timeout-minutes: 6
+    env:
+      RUSTDIVE_TERMINAL_HOST: ${{ inputs.terminal_host }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
         with:
@@ -274,14 +281,17 @@ jobs:
           exit /b 0
       - name: Unpack exact Microsoft Windows Terminal and verify executable signature
         shell: pwsh
-        env:
-          TERMINAL_URL: https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.WindowsTerminal_1.25.3551.0_x64.zip
-          TERMINAL_ZIP_SHA256: 46ec9ce3b2a5ab413bd16136302b8213fd56a2ea7d5f94a9f6a3866ff31ede52
         run: |
+          switch -CaseSensitive ($env:RUSTDIVE_TERMINAL_HOST) {
+            'windows-2022' { $arch = 'x64'; $digest = '46ec9ce3b2a5ab413bd16136302b8213fd56a2ea7d5f94a9f6a3866ff31ede52' }
+            'windows-11-arm' { $arch = 'arm64'; $digest = 'af287833369cff29707c47591c644e7f56375a9c5cef8ce0382fdb040b4d6025' }
+            default { throw 'Unexpected Terminal preflight host' }
+          }
+          $url = "https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.WindowsTerminal_1.25.3551.0_$arch.zip"
           $zip = Join-Path $env:RUNNER_TEMP 'terminal-portable.zip'
           $dir = Join-Path $env:RUNNER_TEMP 'terminal-portable'
-          Invoke-WebRequest -Uri $env:TERMINAL_URL -OutFile $zip -TimeoutSec 40
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $env:TERMINAL_ZIP_SHA256) { throw 'Wrong portable Terminal archive' }
+          Invoke-WebRequest -Uri $url -OutFile $zip -TimeoutSec 40
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $digest) { throw 'Wrong portable Terminal archive' }
           Expand-Archive -LiteralPath $zip -DestinationPath $dir
           $entry = @(Get-ChildItem -LiteralPath $dir -Filter WindowsTerminal.exe -File -Recurse)
           if ($entry.Count -ne 1) { throw 'Expected exactly one WindowsTerminal.exe' }
@@ -295,7 +305,7 @@ jobs:
           "RUSTDIVE_TEST_TERMINAL=$($entry[0].FullName)" >> $env:GITHUB_ENV
       - name: Observe visible text in the exact owned Terminal pane without input
         shell: cmd
-        run: python -I -B tools/rustdive_terminal_pane.py --terminal "%RUSTDIVE_TEST_TERMINAL%" --scratch "%RUNNER_TEMP%"
+        run: python -I -B tools/rustdive_terminal_pane.py --runner "%RUSTDIVE_TERMINAL_HOST%" --terminal "%RUSTDIVE_TEST_TERMINAL%" --scratch "%RUNNER_TEMP%"
       - name: Keep only the redacted pane receipt
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

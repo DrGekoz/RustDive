@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,16 +21,46 @@ import time
 
 HERE = Path(__file__).resolve().parent
 FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
-         'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64', 'ImageOS': 'win22'}
+         'RUNNER_OS': 'Windows'}
+RUNNERS = {'windows-2022': ('X64', 'win22', 0x8664),
+           'windows-11-arm': ('ARM64', 'win11-vs2026-arm64', 0xaa64)}
 BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
 STAGES = (b'witness-started', b'native-uia-started', b'root-bound', b'focused-element-read',
           b'focused-descendant-bound', b'bounded-owned-tree', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
           b'next-range-bound', b'bounded-text-read', b'witness-finished')
 
 
-def qualifies_runner(env, windows_build, product_type, platform):
-    return (platform == 'win32' and windows_build == 20348 and product_type == 3
-            and all(env.get(k) == v for k, v in FLAGS.items()))
+def qualifies_runner(label, env, windows_build, product_type, platform, native):
+    if platform != 'win32' or label not in RUNNERS or not all(env.get(k) == v for k, v in FLAGS.items()):
+        return False
+    arch, image, pe = RUNNERS[label]
+    if (env.get('RUNNER_ARCH'), env.get('ImageOS'), native) != (arch, image, (0, pe)):
+        return False
+    return ((product_type, windows_build) == (3, 20348) if label == 'windows-2022'
+            else product_type == 1 and windows_build >= 22000)
+
+
+def native_machine():
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    check = kernel.IsWow64Process2
+    check.argtypes = (w.HANDLE, c.POINTER(w.USHORT), c.POINTER(w.USHORT))
+    check.restype = w.BOOL
+    process, native = w.USHORT(), w.USHORT()
+    return (process.value, native.value) if check(kernel.GetCurrentProcess(), c.byref(process), c.byref(native)) else None
+
+
+def pe_machine(binary):
+    with binary.open('rb') as stream:
+        header = stream.read(64)
+        if len(header) != 64 or not header.startswith(b'MZ'):
+            return None
+        offset, = struct.unpack_from('<I', header, 60)
+        if not 64 <= offset <= 65536:
+            return None
+        stream.seek(offset)
+        signature = stream.read(6)
+        return struct.unpack_from('<H', signature, 4)[0] if len(signature) == 6 and signature.startswith(b'PE\0\0') else None
 
 
 def admit_observation(seen):
@@ -118,7 +149,8 @@ def owned_windows(usr, enum_proc, pid, nonce):
 
 def run(args, report):
     version = sys.getwindowsversion()
-    require(qualifies_runner(os.environ, version.build, version.product_type, sys.platform), 'isolated hosted Server 2022 x64 required')
+    require(qualifies_runner(args.runner, os.environ, version.build, version.product_type, sys.platform, native_machine()),
+            'selected disposable Windows runner required')
     require(args.scratch.is_absolute() and args.scratch.resolve(strict=True) == Path(os.environ['RUNNER_TEMP']).resolve(strict=True),
             'expected hosted scratch root')
     require(args.terminal.is_absolute() and args.terminal.resolve(strict=True).is_relative_to(args.scratch.resolve())
@@ -126,9 +158,13 @@ def run(args, report):
     require(args.terminal.with_name('.portable').is_file(), 'not an isolated portable Terminal')
     witness = args.scratch / 'terminal-pane-witness.exe'
     require(witness.is_file() and witness.resolve(strict=True) == witness, 'expected the hosted native witness binary')
+    require(pe_machine(args.terminal) == pe_machine(witness) == RUNNERS[args.runner][2], 'Terminal and witness must both be native')
     report['windows_build'] = version.build
+    report['windows_product_type'] = version.product_type
+    report['architecture'] = RUNNERS[args.runner][0]
+    report['runner'] = args.runner
     report['head'] = os.environ.get('GITHUB_SHA')
-    allowed = {'SYSTEMROOT', 'WINDIR', 'PATH', 'COMSPEC', 'PATHEXT', *(key.upper() for key in FLAGS)}
+    allowed = {'SYSTEMROOT', 'WINDIR', 'PATH', 'COMSPEC', 'PATHEXT', 'RUNNER_ARCH', 'IMAGEOS', *(key.upper() for key in FLAGS)}
     env = {k.upper(): v for k, v in os.environ.items() if k.upper() in allowed}
     usr, enum_proc = user_api()
     with tempfile.TemporaryDirectory(dir=args.scratch, prefix='rustdive-terminal-') as temp:
@@ -143,7 +179,7 @@ def run(args, report):
         startup = time.monotonic()
         p = subprocess.Popen([args.terminal, '-w', 'new', '--size', '100,25', 'new-tab', '--title', 'RUSTDIVE-TAB-'+nonce,
                               '--suppressApplicationTitle', sys.executable, '-I', '-B', str(Path(__file__).resolve()),
-                              '--pane-source', root], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                              '--runner', args.runner, '--pane-source', root], env=env, cwd=root, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         owned = None
         try:
@@ -208,19 +244,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--terminal', type=Path)
     parser.add_argument('--scratch', type=Path)
+    parser.add_argument('--runner', choices=RUNNERS, default='windows-2022')
     parser.add_argument('--pane-source', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if sys.platform != 'win32' or not qualifies_runner(args.runner, os.environ, sys.getwindowsversion().build,
+                                                       sys.getwindowsversion().product_type, sys.platform, native_machine()):
+        parser.error('selected disposable Windows runner required; no local window was opened')
     if args.pane_source:
-        if sys.platform != 'win32' or not qualifies_runner(os.environ, sys.getwindowsversion().build,
-                                                             sys.getwindowsversion().product_type, sys.platform):
-            parser.error('disposable Server 2022 pane source only')
         source(args.pane_source)
         return 0
     if args.terminal is None or args.scratch is None:
         parser.error('provide --terminal and --scratch')
-    if sys.platform != 'win32' or not qualifies_runner(os.environ, sys.getwindowsversion().build,
-                                                       sys.getwindowsversion().product_type, sys.platform):
-        parser.error('isolated hosted Server 2022 x64 required; no local window was opened')
     report = {'kind': 'windows-terminal-read-only-preflight', 'release_corpus_credit': 0,
               'input_sent': False, 'bound_hwnd_seen': False, 'scoped_visible_text_proven': False,
               'foreground_read_gate_passed': False, 'owned_terminal_stopped': False}

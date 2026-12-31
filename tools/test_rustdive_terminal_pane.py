@@ -28,12 +28,30 @@ class TerminalPaneTests(unittest.TestCase):
     def test_host_gate_does_not_allow_the_live_desktop_or_a_different_os(self):
         env = dict(GITHUB_ACTIONS='true', CI='true', RUNNER_ENVIRONMENT='github-hosted',
                    RUNNER_OS='Windows', RUNNER_ARCH='X64', ImageOS='win22')
-        self.assertTrue(qualifies_runner(env, 20348, 3, 'win32'))
+        def server(e=env, build=20348, kind=3, platform='win32', native=(0, 0x8664)):
+            return qualifies_runner('windows-2022', e, build, kind, platform, native)
+
+        self.assertTrue(server())
         for k in env:
             with self.subTest(k=k):
-                self.assertFalse(qualifies_runner(dict(env, **{k:'unverified'}), 20348, 3, 'win32'))
-        self.assertFalse(qualifies_runner(env, 22621, 1, 'win32'))
-        self.assertFalse(qualifies_runner(env, 20348, 3, 'linux'))
+                self.assertFalse(server(dict(env, **{k:'unverified'})))
+        self.assertFalse(server(build=22621, kind=1))
+        self.assertFalse(server(platform='linux'))
+        self.assertFalse(server(native=(0, 0xaa64)))
+
+    def test_arm_client_requires_the_selected_native_host(self):
+        env = dict(GITHUB_ACTIONS='true', CI='true', RUNNER_ENVIRONMENT='github-hosted',
+                   RUNNER_OS='Windows', RUNNER_ARCH='ARM64', ImageOS='win11-vs2026-arm64')
+
+        def client(label='windows-11-arm', e=env, build=26200, kind=1, host=(0, 0xaa64)):
+            return qualifies_runner(label, e, build, kind, 'win32', host)
+
+        self.assertTrue(client())
+        self.assertFalse(client(label='windows-2022'))
+        self.assertFalse(client(kind=3))
+        self.assertFalse(client(build=20348))
+        self.assertFalse(client(e=dict(env, RUNNER_ENVIRONMENT='self-hosted')))
+        self.assertFalse(client(host=(0x8664, 0xaa64)))
 
 
 if __name__ == '__main__':
