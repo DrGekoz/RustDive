@@ -82,6 +82,8 @@ See [release acceptance](../docs/rustdive-acceptance.md). None of these diagnost
 
 Use an isolated interactive Windows desktop with the actual apps, disposable documents and a private clipboard. The read-only host check tests the process's input desktop; the optional owned-foreground check opens and closes one fixture, but never captures or sends input. A refusal means do not run foreground-bound cases there.
 
+The hosted Terminal preflight compares the owned child's console buffer, the exact Terminal window's client paint and the pane's UI Automation ranges. The optional paint diagnostic reads only the owned foreground HWND on a disposable runner. It reports a test color's presence and a control color's absence without retaining pixels. A color hit cannot pass the text or focus gate, and a miss may mean the window does not paint to `PrintWindow`. No input is sent.
+
 ```powershell
 py -3 -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
 py -3 -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py

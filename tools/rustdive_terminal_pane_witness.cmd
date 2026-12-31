@@ -13,5 +13,5 @@ for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\
 if not defined RD_VSROOT exit /b 3
 call "%RD_VSROOT%\Common7\Tools\VsDevCmd.bat" -no_logo -host_arch=%RD_ARCH% -arch=%RD_ARCH% || exit /b 3
 pushd "%~1" || exit /b 3
-cl.exe /nologo /std:c++17 /W4 /WX /EHsc /MT "%~dp0rustdive_terminal_pane_witness.cpp" /Fe:terminal-pane-witness.exe /link Ole32.lib OleAut32.lib User32.lib Uiautomationcore.lib
+cl.exe /nologo /std:c++17 /W4 /WX /EHsc /MT "%~dp0rustdive_terminal_pane_witness.cpp" /Fe:terminal-pane-witness.exe /link Ole32.lib OleAut32.lib User32.lib Uiautomationcore.lib Gdi32.lib
 exit /b %ERRORLEVEL%

@@ -6,12 +6,14 @@
 #include <uiautomation.h>
 #include <wrl/client.h>
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <limits>
 #include <queue>
 #include <set>
+#include <string>
 #include <string_view>
 
 using Microsoft::WRL::ComPtr;
@@ -197,6 +199,77 @@ static void observe(HWND hwnd, DWORD pid, std::wstring_view expected, std::wstri
 
 static const char* flag(bool value) { return value ? "true" : "false"; }
 
+static bool owns_foreground_terminal(HWND hwnd, DWORD pid, const std::wstring& title) {
+    DWORD actual = 0, affinity = 0;
+    wchar_t kind[96]{}, caption[256]{};
+    return GetForegroundWindow() == hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd) &&
+           GetWindowThreadProcessId(hwnd, &actual) && actual == pid &&
+           GetClassNameW(hwnd, kind, 96) && std::wstring_view(kind) == L"CASCADIA_HOSTING_WINDOW_CLASS" &&
+           GetWindowTextW(hwnd, caption, 256) && std::wstring_view(caption).find(title) != std::wstring_view::npos &&
+           GetWindowDisplayAffinity(hwnd, &affinity) && affinity == WDA_NONE;
+}
+
+// An independent renderer diagnostic, never an authorization or readable-text result.
+// Capture only the test HWND. Do not fall back to the screen, and never retain pixels.
+static int inspect_paint(HWND hwnd, DWORD pid, std::wstring_view expected) {
+    const auto prefix = std::wstring_view(L"RUSTDIVE-TEXT-");
+    if (expected.size() <= prefix.size() + 24 || expected.substr(0, prefix.size()) != prefix) return 2;
+    auto nonce = expected.substr(prefix.size(), 24);
+    if (nonce.find_first_not_of(L"0123456789abcdef") != std::wstring_view::npos ||
+        expected[prefix.size() + nonce.size()] != L' ') return 2;
+    const std::wstring title = std::wstring(L"RUSTDIVE-TAB-") + std::wstring(nonce);
+    const bool before = owns_foreground_terminal(hwnd, pid, title);
+    bool printed = false, after = false, positive = false, negative = false;
+    RECT bounds{};
+    if (before && GetClientRect(hwnd, &bounds) && bounds.right > 0 && bounds.right <= 4096 &&
+        bounds.bottom > 0 && bounds.bottom <= 2160) {
+        HDC memory = CreateCompatibleDC(nullptr);
+        if (memory) {
+            BITMAPINFO bitmap{};
+            bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bitmap.bmiHeader.biWidth = bounds.right;
+            bitmap.bmiHeader.biHeight = -bounds.bottom;
+            bitmap.bmiHeader.biPlanes = 1;
+            bitmap.bmiHeader.biBitCount = 32;
+            bitmap.bmiHeader.biCompression = BI_RGB;
+            void* bits = nullptr;
+            HBITMAP dib = CreateDIBSection(memory, &bitmap, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (dib) {
+                HGDIOBJ old = SelectObject(memory, dib);
+                if (old && old != HGDI_ERROR && bits) {
+                    const auto width = static_cast<size_t>(bounds.right);
+                    const auto height = static_cast<size_t>(bounds.bottom);
+                    auto* pixels = static_cast<std::uint32_t*>(bits);
+                    SecureZeroMemory(bits, width * height * sizeof(*pixels));
+                    printed = PrintWindow(hwnd, memory, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */) != FALSE;
+                    GdiFlush();
+                    after = owns_foreground_terminal(hwnd, pid, title);
+                    if (printed && after) {
+                        for (size_t y = 0; y < height; ++y) {
+                            int matching = 0, control = 0;
+                            for (size_t x = 0; x < width; ++x) {
+                                const auto rgb = pixels[y * width + x] & 0xffffff;
+                                matching = rgb == 0xfc11ef ? matching + 1 : 0;
+                                control = rgb == 0x13ddf3 ? control + 1 : 0;
+                                positive |= matching >= 32;
+                                negative |= control >= 32;
+                            }
+                        }
+                    }
+                    SecureZeroMemory(bits, width * height * sizeof(*pixels));
+                }
+                if (old && old != HGDI_ERROR) SelectObject(memory, old);
+                DeleteObject(dib);
+            }
+            DeleteDC(memory);
+        }
+    }
+    std::printf("{\"bound_before\":%s,\"print_window\":%s,\"bound_after\":%s,"
+                "\"positive_color\":%s,\"negative_color\":%s}\n",
+                flag(before), flag(printed), flag(after), flag(positive), flag(negative));
+    return 0;
+}
+
 static unsigned long long unsigned_arg(const wchar_t* s) {
     if (s[0] < L'0' || s[0] > L'9') return 0;
     wchar_t* end = nullptr;
@@ -206,13 +279,16 @@ static unsigned long long unsigned_arg(const wchar_t* s) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 5) return 2;
+    const bool paint = argc == 6 && std::wstring_view(argv[5]) == L"--paint";
+    if (argc != 5 && !paint) return 2;
     auto handle = unsigned_arg(argv[1]);
     auto pid = unsigned_arg(argv[2]);
     std::wstring_view positive(argv[3]), negative(argv[4]);
     if (!handle || handle > (std::numeric_limits<UINT_PTR>::max)() || !pid ||
         pid > (std::numeric_limits<DWORD>::max)() || positive.empty() || negative.empty() ||
         positive.size() > 100 || negative.size() > 100 || positive == negative) return 2;
+    if (paint) return inspect_paint(reinterpret_cast<HWND>(static_cast<UINT_PTR>(handle)),
+                                    static_cast<DWORD>(pid), positive);
     mark("witness-started");
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Observation r;

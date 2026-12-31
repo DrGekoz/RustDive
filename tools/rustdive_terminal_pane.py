@@ -29,6 +29,7 @@ COUNTS = {'matches': 96, 'focused_matches': 96, 'ranges_read': 96 * 32, 'max_ran
           'document_ranges_read': 4}
 DOCUMENT_FLAGS = {'document_excerpt_exact_line_seen', 'document_excerpt_limit_hit'}
 RANGE_FLAGS = {'marker_fragment_seen', 'diagnostic_fragment_seen', 'expected_substring_seen'} | DOCUMENT_FLAGS
+PAINT_FLAGS = {'bound_before', 'print_window', 'bound_after', 'positive_color', 'negative_color'}
 STAGES = (b'witness-started', b'native-uia-started', b'root-bound', b'focused-element-read',
           b'focused-descendant-bound', b'bounded-owned-tree', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
           b'next-range-bound', b'bounded-text-read', b'document-excerpt-started', b'document-excerpt-read', b'witness-finished')
@@ -94,6 +95,33 @@ def record_uia_stages(report, output):
     return [line for line in lines if line.startswith(b'{')]
 
 
+def parse_paint_receipt(output):
+    require(0 < len(output) <= 384, 'invalid paint witness receipt')
+    try:
+        payload = json.loads(output)
+    except (ValueError, UnicodeError):
+        raise ValueError('invalid paint witness receipt') from None
+    require(isinstance(payload, dict) and set(payload) == PAINT_FLAGS
+            and all(type(payload[k]) is bool for k in PAINT_FLAGS)
+            and (not (payload['positive_color'] or payload['negative_color'])
+                 or all(payload[k] for k in ('bound_before', 'bound_after', 'print_window'))),
+            'invalid paint witness receipt')
+    return payload
+
+
+def observe_paint(command, root, env, report):
+    try:
+        result = subprocess.run([*command, '--paint'], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
+        report['paint_exit'] = result.returncode
+        if result.returncode == 0:
+            report['paint_diagnostic'] = parse_paint_receipt(result.stdout)
+    except subprocess.TimeoutExpired:
+        report['paint_timed_out'] = True
+    except (ValueError, OSError):
+        report['paint_diagnostic_invalid'] = True
+
+
 class Coord(c.Structure):
     _fields_ = [('x', c.c_short), ('y', c.c_short)]
 
@@ -133,6 +161,7 @@ def source(directory):
     kernel.GetStdHandle.restype = w.HANDLE
     kernel.GetConsoleMode.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]
     kernel.GetConsoleMode.restype = w.BOOL
+    kernel.SetConsoleMode.argtypes, kernel.SetConsoleMode.restype = (w.HANDLE, w.DWORD), w.BOOL
     root = directory.resolve(strict=True)
     # This command is started directly as the child program in the pane. It sends no input.
     require(root.name.startswith('rustdive-terminal-'), 'not an owned pane source directory')
@@ -148,12 +177,14 @@ def source(directory):
     require(failure.returncode == 1 and failure.stderr.splitlines()[-1] == expected, 'wrong source diagnostic')
     # The witness must actually retrieve this line from a visible text range.
     rendered = f'RUSTDIVE-TEXT-{nonce} {expected.decode("ascii")}'
-    print(rendered, flush=True)
+    # Draw a unique test color behind this line. Color alone cannot prove readable text or focus.
+    painted = bool(kernel.SetConsoleMode(output, mode.value | 4))
+    print(f'\x1b[48;2;252;17;239m{rendered}                \x1b[0m' if painted else rendered, flush=True)
     console_readback = owned_console_readback(kernel, output, rendered)
     temporary = root / 'child-ready.tmp'
     temporary.write_text(json.dumps({'nonce': nonce, 'pid': os.getpid(), 'console': True,
                                      'diagnostic_sha256': hashlib.sha256(expected).hexdigest(),
-                                     'console_readback': console_readback}), encoding='ascii')
+                                     'console_readback': console_readback, 'vt_paint_enabled': painted}), encoding='ascii')
     temporary.rename(root/'child-ready.json')
     deadline = time.monotonic() + 65
     while time.monotonic() < deadline and not root.joinpath('close-pane').is_file():
@@ -258,16 +289,19 @@ def run(args, report):
                         and 1 <= buffer['columns'] <= 240 and 1 <= buffer['rows'] <= 100
                         and 0 <= buffer['exact_line_matches'] <= buffer['rows'])), 'invalid console readback receipt')
             report['console_buffer_readback'] = buffer
+            report['console_vt_paint_enabled'] = child['vt_paint_enabled'] is True
             # A child flush happens ahead of the UI renderer. Wait once; do not request focus.
             time.sleep(1.0)
             require(p.poll() is None and owned_windows(usr, enum_proc, p.pid, nonce) == [owned],
                     'owned Terminal changed identity before observing')
             report['owned_foreground_before'] = usr.GetForegroundWindow() == owned[0]
             require(report['owned_foreground_before'], 'owned Terminal did not gain normal foreground; no pane read or input possible')
+            command = [str(witness), str(owned[0]), str(p.pid), f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic',
+                       f'RUSTDIVE-ABSENT-{nonce}']
+            if report['console_vt_paint_enabled']:
+                observe_paint(command, root, env, report)
             try:
-                query = subprocess.run([str(witness), str(owned[0]), str(p.pid),
-                                        f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic', f'RUSTDIVE-ABSENT-{nonce}'],
-                                       env=env, cwd=root, stdin=subprocess.DEVNULL,
+                query = subprocess.run(command, env=env, cwd=root, stdin=subprocess.DEVNULL,
                                        capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
             except subprocess.TimeoutExpired as error:
                 record_uia_stages(report, error.stdout)

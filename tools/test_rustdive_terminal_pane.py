@@ -1,10 +1,21 @@
 """Fail-closed contract for the independent Windows Terminal pane witness."""
+import json
 import unittest
 
-from rustdive_terminal_pane import admit_observation, qualifies_runner, record_uia_stages, split_observation
+from rustdive_terminal_pane import admit_observation, parse_paint_receipt, qualifies_runner, record_uia_stages, split_observation
 
 
 class TerminalPaneTests(unittest.TestCase):
+    def test_paint_is_diagnostic_only_and_never_contains_pixels_or_text(self):
+        valid = b'{"bound_before":true,"print_window":true,"bound_after":true,"positive_color":true,"negative_color":false}'
+        self.assertEqual(parse_paint_receipt(valid), json.loads(valid))
+        self.assertFalse(admit_observation(parse_paint_receipt(valid)))
+        for malformed in (valid.replace(b'true', b'1', 1), valid[:-1]+b',"image":"raw"}',
+                          valid+b'\n'+valid, valid.replace(b'"bound_after":true', b'"bound_after":false'),
+                          valid.replace(b'"print_window":true', b'"print_window":false')):
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, 'invalid paint'):
+                parse_paint_receipt(malformed)
+
     def test_partial_worker_output_exposes_only_known_stage_names(self):
         report = {}
         data = b'RD-STAGE:witness-started\r\nRD-STAGE:private-string\r\nRD-STAGE:root-bound\n'
