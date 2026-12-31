@@ -66,6 +66,20 @@ fn embed_windows_version_info() {
         use std::process::Command;
 
         println!("cargo:rerun-if-changed=build.rs");
+        println!("cargo:rerun-if-changed=assets/rustdive-icon.ico");
+        let icon = PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("missing CARGO_MANIFEST_DIR"),
+        )
+        .join("assets/rustdive-icon.ico");
+        assert!(
+            icon.is_file(),
+            "missing {}; run python assets/export_icon.py",
+            icon.display()
+        );
+        let icon_rc = icon
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace('"', "\\\"");
 
         let parse_part = |name: &str| -> u16 {
             std::env::var(name)
@@ -84,7 +98,8 @@ fn embed_windows_version_info() {
         let res_path = out_dir.join("deskdive.res");
 
         let rc_source = format!(
-            "1 VERSIONINFO\n\
+            "1 ICON \"{icon_rc}\"\n\
+1 VERSIONINFO\n\
 FILEVERSION {num_ver}\n\
 PRODUCTVERSION {num_ver}\n\
 FILEFLAGSMASK 0x3fL\n\
@@ -97,12 +112,12 @@ BEGIN\n\
   BEGIN\n\
     BLOCK \"040904B0\"\n\
     BEGIN\n\
-      VALUE \"FileDescription\", \"DeskDive\\0\"\n\
+      VALUE \"FileDescription\", \"RustDive\\0\"\n\
       VALUE \"FileVersion\", \"{str_ver}\\0\"\n\
-      VALUE \"InternalName\", \"deskdive\\0\"\n\
+      VALUE \"InternalName\", \"RustDive\\0\"\n\
       VALUE \"LegalCopyright\", \"DeskDive contributors (MIT OR Apache-2.0)\\0\"\n\
-      VALUE \"OriginalFilename\", \"deskdive.exe\\0\"\n\
-      VALUE \"ProductName\", \"DeskDive\\0\"\n\
+      VALUE \"OriginalFilename\", \"RustDive.exe\\0\"\n\
+      VALUE \"ProductName\", \"RustDive\\0\"\n\
       VALUE \"ProductVersion\", \"{str_ver}\\0\"\n\
     END\n\
   END\n\

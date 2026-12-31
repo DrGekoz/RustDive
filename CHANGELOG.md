@@ -1,0 +1,12 @@
+# Changelog
+
+## Unreleased
+
+- Forked DeskDive directly at `68349a83f7df0d822dd96dd9ac20d9a7d2ed553c`; retained its native CLI, HUD, desktop backends, action ownership, and license.
+- Added RustDive Windows branding, a blood-drop keycap executable icon, and a compact indicator with transient annotation captions.
+- Added a Windows background-click fallback using the CUA Driver and bounded loopback SystemOne choice. Only a current native target miss can enter this route; it does not retry uncertain input.
+- Added a text-only draft-preview command with explicit remote approval, without typing or submitting anything.
+- Added opt-in local Parakeet streaming and a read-only two-word preparation hook.
+- Added Windows smoke witnesses and an acceptance contract. See the README for verified results and outstanding release gates.
+
+For releases before the fork, see [DeskDive upstream](https://github.com/lymvista/DeskDive/releases).

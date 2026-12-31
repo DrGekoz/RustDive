@@ -36,12 +36,12 @@ fn parse_enum<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, String> {
 }
 macro_rules! examples {
     ($($command:literal),+ $(,)?) => {
-        concat!("EXAMPLES", $("\n  deskdive ", $command,)+ "\n\nDocumentation  ", env!("CARGO_PKG_HOMEPAGE"))
+        concat!("EXAMPLES", $("\n  rustdive ", $command,)+ "\n\nDocumentation  https://github.com/DrGekoz/RustDive")
     };
 }
 
 #[derive(Parser)]
-#[command(name="deskdive", version, color=clap::ColorChoice::Never, about = "Control your desktop with text or voice.",
+#[command(name="rustdive", version, color=clap::ColorChoice::Never, about = "Control your desktop with text or voice. A native-first DeskDive fork.",
     after_help = examples!("doctor", "run --text-only", "mcp --print-config"))]
 pub struct Cli {
     #[arg(long, global = true)]
@@ -160,10 +160,7 @@ pub enum Command {
     SelfCheck,
     /// Start an interactive session. Use `deskdive stop` to interrupt it.
     ///
-    /// With no routing configured, voice uses Gemini Live when available.
-    /// Typed sessions prefer DeepSeek. Set GEMINI_API_KEY or DEEPSEEK_API_KEY
-    /// in your environment or ~/.config/deskdive/env. The selected model
-    /// receives your commands and screen captures when a display is connected.
+    /// Configure a local profile for voice or model-based features.
     #[command(after_help = examples!("run", "run --text-only --prompt \"Describe the active window.\""))]
     Run {
         /// Override the configured task kind for this session.
@@ -179,6 +176,22 @@ pub enum Command {
     Plan(TaskOptions),
     /// Guide the operator without performing actions.
     Guide(TaskOptions),
+    /// Draft a response to explicitly supplied CLI output without typing or submitting it.
+    Draft {
+        #[arg(long, default_value = "ollama")]
+        provider: String,
+        #[arg(long)]
+        endpoint: Option<String>,
+        #[arg(long)]
+        model: String,
+        #[arg(long, value_name = "FILE")]
+        context_file: PathBuf,
+        #[arg(long)]
+        instruction: String,
+        /// Authorize sending only this context file and instruction to the registered HTTPS provider.
+        #[arg(long)]
+        allow_remote: bool,
+    },
     /// Check the desktop, audio tools, local workers and model configuration.
     #[command(after_help = examples!("doctor --all-routes", "doctor --json | jq .", "doctor --config deskdive.example.toml"))]
     Doctor {
@@ -211,6 +224,9 @@ pub enum Command {
         /// Attach only to the active foreground shell's Owner.
         #[arg(long, hide = true, conflicts_with = "print_config")]
         attach_only: bool,
+        /// Refuse to serve if a resident owner is running; never attach to it.
+        #[arg(long, conflicts_with_all = ["attach_only", "print_config"])]
+        standalone: bool,
         /// Print an OpenCode stdio server configuration and exit.
         #[arg(long)]
         print_config: bool,
@@ -236,6 +252,9 @@ pub struct TaskOptions {
     /// Disable microphone input and audio playback.
     #[arg(long)]
     pub text_only: bool,
+    /// Use an absolute path to the local Parakeet Unified English GGUF.
+    #[arg(long, value_name = "GGUF", conflicts_with = "text_only")]
+    pub parakeet_model: Option<PathBuf>,
     /// Show draft, final and ignored speech on stderr in a standalone session.
     #[arg(long, conflicts_with = "json")]
     pub transcript: bool,

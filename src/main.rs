@@ -55,6 +55,7 @@ fn needs_appkit(cli: &Cli) -> bool {
             print_config,
             headless,
             attach_only,
+            ..
         }) => !print_config && !headless && !attach_only,
         Some(Command::Run { options, .. } | Command::Plan(options) | Command::Guide(options)) => {
             !options.headless
@@ -81,13 +82,18 @@ fn cli_app_config(cli: &Cli) -> Result<AppConfig, Error> {
         Some(Command::Run {
             task_kind, options, ..
         }) => {
-            let mut app = loaded.interactive(options.text_only)?;
+            // Never select a hosted voice/vision route just because a key
+            // exists in the environment. Inherited routes remain available
+            // through an intentional settings file.
+            let mut app = loaded.app;
+            if options.text_only {
+                app.routing.speech = "disabled".into();
+            }
             if let Some(kind) = task_kind {
                 app.control.task_kind = *kind;
             }
             app
         }
-        Some(Command::Doctor { .. }) => loaded.interactive(false)?,
         _ => loaded.app,
     };
     if matches!(cli.command, Some(Command::Bench { .. })) {
@@ -327,6 +333,21 @@ async fn launch(
     app.routing = native;
     let ledger = Arc::new(JsonlLedger::new(root.join("telemetry"))?);
     let (mut models, mut runtime, decision) = bind_runtime(&app, &store, ledger.clone())?;
+    if let Command::Run { options, .. } | Command::Plan(options) | Command::Guide(options) = command
+        && let Some(model) = &options.parakeet_model
+    {
+        #[cfg(not(feature = "parakeet"))]
+        {
+            let _ = model;
+            return Err("Local Parakeet requires a build with --features parakeet".into());
+        }
+        #[cfg(feature = "parakeet")]
+        {
+            models.speech = deskdive::models::speech::local_parakeet(model)?;
+            models.capabilities.speech_input = true;
+            runtime.early_parakeet = true;
+        }
+    }
     let timeline = matches!(command, Command::Bench { .. })
         .then(|| bench::ControlTimeline::new(app.routing.brain.provider(), false));
     runtime.timeline = timeline.as_ref().map(bench::ControlTimeline::sink);
@@ -1363,6 +1384,15 @@ async fn execute(mut cli: Cli, bootstrap: &mut Bootstrap, stderr: &Stderr) -> Re
         let host = IpcHost::new(ipc.clone());
         match host.daemon_status().await {
             Ok(status) => {
+                if matches!(
+                    command,
+                    Command::Mcp {
+                        standalone: true,
+                        ..
+                    }
+                ) {
+                    return Err("Standalone MCP refuses an existing desktop owner".into());
+                }
                 shell_peer = status.instance.filter(|_| status.shell_v1).map(|i| i.nonce);
                 Some(host)
             }
@@ -1408,6 +1438,12 @@ async fn execute(mut cli: Cli, bootstrap: &mut Bootstrap, stderr: &Stderr) -> Re
                 "The attached session uses a different task kind".into(),
             )
             .into());
+        }
+        if let Command::Run { options, .. } | Command::Plan(options) | Command::Guide(options) =
+            &command
+            && options.parakeet_model.is_some()
+        {
+            return Err("Local Parakeet requires a standalone session".into());
         }
         if cli.hud.is_some() {
             let status = host.daemon_status().await?;
@@ -1462,9 +1498,7 @@ async fn execute(mut cli: Cli, bootstrap: &mut Bootstrap, stderr: &Stderr) -> Re
         stderr
             .line(deskdive::i18n::I18nCatalog::new(hud_locale).text(MsgKey::ShellScopeDisclosure));
     } else if standalone && app.routing.brain.provider() == "disabled" {
-        stderr.line(
-            "No brain selected. Set DEEPSEEK_API_KEY or GEMINI_API_KEY, or choose a profile with --config."
-        );
+        stderr.line("No brain selected. Use a local route in --config for model-driven tasks.");
     }
     let DesktopRuntime {
         startup,
@@ -1598,6 +1632,45 @@ fn start(cli: Cli, mut bootstrap: Bootstrap, stderr: Stderr) -> Result<(), Error
 }
 
 fn dispatch(cli: Cli, stderr: Stderr, locale: &mut Option<Locale>) -> Result<(), Error> {
+    if let Some(Command::Draft {
+        provider,
+        endpoint,
+        model,
+        context_file,
+        instruction,
+        allow_remote,
+    }) = cli.command.as_ref()
+    {
+        use deskdive::rustdive::compose::{DraftRequest, draft};
+        use std::io::Read;
+        // No desktop, microphone, planner or native executor is constructed
+        // for this command. stdout is a draft, never an action or submission.
+        const MAX_BYTES: u64 = 48 * 1024;
+        let mut context = String::new();
+        std::fs::File::open(context_file)?
+            .take(MAX_BYTES + 1)
+            .read_to_string(&mut context)?;
+        if context.len() as u64 > MAX_BYTES {
+            return Err("Draft context exceeds 48 KiB".into());
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let text = rt.block_on(draft(DraftRequest {
+            provider,
+            endpoint: endpoint.as_deref(),
+            model,
+            context: &context,
+            instruction,
+            allow_remote: *allow_remote,
+        }))?;
+        if cli.json {
+            println!("{}", serde_json::json!({"draft": text, "submitted": false}));
+        } else {
+            println!("{text}");
+        }
+        return Ok(());
+    }
     // Logging, IPC, capture and input must all see the same process selection.
     #[cfg(target_os = "linux")]
     if let Some(session) = cli.session {
@@ -2228,6 +2301,7 @@ mod tests {
                     headless: true,
                     print_config: false,
                     attach_only: false,
+                    standalone: false,
                 },
             )
             .unwrap();

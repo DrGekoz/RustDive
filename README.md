@@ -1,203 +1,96 @@
----
-name: deskdive
-description: Native Rust open-source alternative to OpenAI Skydive for Linux, macOS, and Windows. One stripped binary under 25 MiB with <6 ms capture, stdio MCP for coding agents, physical-input pause, and local Confirm gates.
----
-
 <div align="center">
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/deskdive-logo-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/deskdive-logo-light.png">
-  <img alt="DeskDive" src="assets/deskdive-logo-light.png" width="260">
-</picture>
-
-<p><strong>Native Rust open-source alternative to OpenAI Skydive. Give any AI model or coding agent desktop eyes and hands in one binary under 25 MiB.</strong></p>
-
-<p><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a> | <a href="docs/i18n/README.de.md">Deutsch</a> | <a href="docs/i18n/README.ja.md">日本語</a> | <a href="docs/i18n/README.ko.md">한국어</a> | <a href="docs/i18n/README.es.md">Español</a> | <a href="docs/i18n/README.pt-BR.md">Português</a> | <a href="docs/i18n/README.ru.md">Русский</a></p>
-
+<img src="assets/rustdive-icon.png" width="104" alt="RustDive blood-drop keycap">
+<h1>RustDive</h1>
+<p>Windows-first, local-by-default desktop assistance built on DeskDive's native Rust stack.</p>
 <p>
-  <a href="https://github.com/lymvista/DeskDive/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/lymvista/DeskDive?style=flat-square&amp;color=D94E28"></a>
-  <a href="https://github.com/lymvista/DeskDive/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lymvista/DeskDive/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE-MIT"><img alt="MIT / Apache-2.0" src="https://img.shields.io/badge/MIT%20%2F%20Apache--2.0-111214?style=flat-square"></a>
-  <a href="https://deskdive.dev/"><img alt="Linux · macOS · Windows" src="https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-262B36?style=flat-square"></a>
-  <a href="https://deskdive.dev/"><img alt="deskdive.dev" src="https://img.shields.io/badge/deskdive.dev-D94E28?style=flat-square"></a>
+<a href="https://github.com/DrGekoz/RustDive"><img alt="Source preview" src="https://img.shields.io/badge/status-source%20preview-B92341?style=flat-square"></a>
+<a href="docs/windows.md"><img alt="Windows first" src="https://img.shields.io/badge/platform-Windows%20first-262128?style=flat-square"></a>
+<a href="LICENSE-MIT"><img alt="MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-262128?style=flat-square"></a>
 </p>
-
-<p><a href="#quick-start">Quick start</a> · <a href="#measured-across-4-desktop-environments">Benchmarks</a> · <a href="#deskdive-vs-openai-skydive">DeskDive vs Skydive</a> · <a href="#faq">FAQ</a></p>
-
-<img alt="DeskDive driving Google Chrome and Excalidraw with HUD exclusion, local Confirm dialog, and instant stop" src="assets/deskdive-demo.gif" width="880">
-
-<sub>Live desktop run: the floating HUD stays hidden from screenshots, risky actions pause at a local Confirm dialog, and Stop responds in ~11 ms.</sub>
-
+<p><a href="#build">Build</a> · <a href="#control-path">Control path</a> · <a href="#text-only-drafting">Drafting</a> · <a href="#windows-verification">Verification</a></p>
 </div>
 
-- **Native Rust speed, zero Electron bloat.** One stripped binary under `25 MiB` talks directly to Linux, macOS, and Windows APIs (`<6 ms` 1080p X11 capture, `~11 ms` Stop ack, no GPU required by default).
-- **Built for your coding agent and any model.** Connect `Claude Code`, `Codex`, `OpenCode`, `Cursor`, `Antigravity`, or `GitHub Copilot CLI` over stdio MCP (`6` hosts), launch installed CLIs from DeskDive, or run locally with `Ollama`, `DeepSeek`, or `Gemini Live`.
-- **Control stays with you.** Moving your mouse or pressing a key pauses automation and releases held keys immediately. High-risk actions pause at a local `Confirm` dialog that MCP tools cannot click or bypass.
+RustDive is a direct fork of [DeskDive](https://github.com/lymvista/DeskDive) at `68349a83f7df0d822dd96dd9ac20d9a7d2ed553c`. It keeps DeskDive's native owner, desktop backends, CLI, MCP, overlays, policy checks, and stop controls. RustDive adds a blood-drop orb, a guarded CUA jev-use fallback, a selectable local Parakeet route, and a separate text-only draft preview. This branch is a source preview, not a signed desktop release.
 
----
+## Build
 
-## Quick start
-
-### Set up with your coding agent (recommended)
-
-Paste this into Claude Code, Codex, OpenCode, Cursor, Antigravity, or GitHub Copilot CLI (or run `npx skills add lymvista/DeskDive`):
-
-```text
-Read https://raw.githubusercontent.com/lymvista/DeskDive/main/skills/deskdive/SKILL.md and set up DeskDive for me. Install the binary, run `deskdive self-check` and `deskdive doctor --json`, and register it with `deskdive connect <claude-code|codex|opencode|cursor|antigravity|github-copilot>` without changing existing providers or environment variables.
-```
-
-#### Try asking your agent
-
-- "Look at the open browser tab, check why the sidebar overlaps on narrow screens, and fix the CSS."
-- "Open the local app settings dialog, walk through the export flow, and report any broken controls."
-- "Use Guide mode to highlight where I configure proxy rules without clicking anything."
-- "Watch the terminal window running the build and tell me when it finishes or hits an error."
-
-### Install directly (Linux, macOS, Windows)
-
-```sh
-# Linux or macOS (Linux release archives include Wayland support)
-curl -fsSL https://deskdive.dev/install.sh | sh
-```
+On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. The Cargo binary target keeps its upstream name for MCP compatibility; its CLI identifies as RustDive.
 
 ```powershell
-# Windows (PowerShell)
-irm https://deskdive.dev/install.ps1 | iex
+cargo build --locked --bins
+.\target\debug\deskdive.exe --version
+.\target\debug\deskdive.exe self-check
+.\target\debug\deskdive.exe run --text-only
 ```
 
-Check readiness before adding any API key (note `self-check` is strictly offline; `doctor` probes configured endpoints):
+For local microphone transcription, build with CMake available and supply the [Parakeet Unified English 0.6B](https://github.com/handy-computer/transcribe.cpp/blob/main/docs/models/parakeet-unified-en-0.6b.md) GGUF yourself. Models, CUA Driver, and credentials are not bundled.
 
-```sh
-deskdive self-check
-deskdive doctor --json
+```powershell
+cargo build --locked --features parakeet --bins
+.\target\debug\deskdive.exe run --parakeet-model C:/models/parakeet-unified-en-0.6b-Q8_0.gguf
 ```
 
-<details>
-<summary>Direct v0.5.2 archives, build from source, SHA256SUMS, and OS first-run notes</summary>
+The Parakeet route uses local CPU inference. Two recognized words can start one cancellable, read-only preview capture while listening. The partial transcript cannot authorize input. A complete utterance still goes through DeskDive's normal owner and policy. See [Windows setup](docs/windows.md) for inherited OS requirements.
 
-| Platform | Archive (`SHA256SUMS` alongside) | Target triple |
-| --- | --- | --- |
-| Windows x64 | [`deskdive-x86_64-pc-windows-msvc.zip`](https://github.com/lymvista/DeskDive/releases/download/v0.5.2/deskdive-x86_64-pc-windows-msvc.zip) | `x86_64-pc-windows-msvc` |
-| macOS Apple Silicon | [`deskdive-aarch64-apple-darwin.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.5.2/deskdive-aarch64-apple-darwin.tar.gz) | `aarch64-apple-darwin` |
-| macOS Intel | [`deskdive-x86_64-apple-darwin.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.5.2/deskdive-x86_64-apple-darwin.tar.gz) | `x86_64-apple-darwin` |
-| Linux x86_64 | [`deskdive-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.5.2/deskdive-x86_64-unknown-linux-gnu.tar.gz) | `x86_64-unknown-linux-gnu` |
-| Linux ARM64 | [`deskdive-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/lymvista/DeskDive/releases/download/v0.5.2/deskdive-aarch64-unknown-linux-gnu.tar.gz) | `aarch64-unknown-linux-gnu` |
+## Control path
 
-- **Windows**: Release builds ship via GitHub Actions while production signing completes setup; verify checksums against [`SHA256SUMS`](https://github.com/lymvista/DeskDive/releases/download/v0.5.2/SHA256SUMS)
-- **macOS**: Unsigned and not notarized yet. Run `xattr -d com.apple.quarantine "$(command -v deskdive)"` after verifying checksums, then grant Screen Recording and Accessibility. [docs/macos.md](docs/macos.md)
-- **Linux X11 / Wayland**: Includes `--features wayland`, targets `GLIBC 2.39` (Ubuntu 24.04). KDE Plasma users run `deskdive register` once. [docs/wayland.md](docs/wayland.md)
-- Official downloads live only on GitHub Releases and `deskdive.dev`. Signing status: [SECURITY.md](SECURITY.md#current-signing-and-audit-status)
-
-```sh
-# From source (v0.5.2, Rust 1.89+; add --features wayland on Linux)
-cargo install --locked --git https://github.com/lymvista/DeskDive
+```text
+DeskDive owner → native target and motor → dispatch → independent verification
+                       │
+                       └─ current target miss, no input yet
+                          → CUA Driver scoped UIA snapshot
+                          → loopback SystemOne selects one bounded candidate ID
+                          → fresh CUA and native identity/policy checks
+                          → one background invoke, then independent verification
 ```
 
-</details>
+The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopback `RUSTDIVE_JEV_ENDPOINT` (the peer serves `/v1/systemone`). `RUSTDIVE_JEV_MODEL` defaults to `kev`. If either endpoint or driver is absent, normal DeskDive routing remains in place. The [CUA jev-use contract](https://github.com/trycua/cua/blob/cua-driver-rs-v0.90.0/skills/jev-use/SKILL.md) separates choose, act, and verify. A current supported single left click on a narrowly permitted native button is the initial fallback scope. A denied, stale, ambiguous, or already dispatched action cannot switch executors. No screen pixels, audio, app titles or editable values are sent to the chooser. The adapter uses current UIA snapshots, not a continuous CUA video feed.
 
-<sub>Upgrading from v0.4? Read the <a href="https://deskdive.dev/notes/v0-5-architecture/">v0.5.0 upgrade and architecture note</a>.</sub>
+The Windows orb keeps the editor and Stop within reach. Ordinary speech and reply previews use the click-through annotation canvas; editor, policy and confirmation surfaces remain inherited controls. Windows hardware takeover, double-Escape and sensitive-boundary behavior come from DeskDive; see [upstream architecture](docs/architecture.md).
 
-### Four ways to use DeskDive
+## Text-only drafting
 
-![Two ways to connect coding agents to DeskDive: inbound stdio MCP vs outbound foreground agent_shell CLIs](assets/deskdive-agent-flow.png)
+```powershell
+.\target\debug\deskdive.exe draft --provider ollama --model your-local-model --context-file terminal-output.txt --instruction "Ask for a focused regression test" --json
+```
 
-1. **Give your coding agent desktop tools over MCP**: `deskdive connect claude-code` (also `codex`, `opencode`, `cursor`, `antigravity`, `github-copilot`; 6 stdio tools and `workflow_v1` up to 12 steps with per-step admission).
-2. **Launch an installed foreground agent from DeskDive**: configure `agent_shell` across 14 named CLIs + `custom` (each CLI keeps its own auth and permissions; see [docs/host-protocol.md](docs/host-protocol.md#host-and-preset-compatibility-notes) for per-CLI notes).
-3. **Run locally with Ollama**: route `brain` to `http://127.0.0.1:11434`, set `max_session_micro_usd = 0` to block metered cloud calls, and keep default local `motor`/`verify` ([local-first](https://deskdive.dev/local-first/) · [cost caps](https://deskdive.dev/skydive-cost-math/)).
-4. **Live voice, annotations, or Guide mode**: highlight targets on screen without clicking a thing (`Guide` never clicks unless you switch modes).
+The command takes an explicitly supplied transcript file and instruction, sends plain text to the selected provider, and prints a reviewable draft. It never types, presses Enter, or submits. Automatic extraction from a live terminal and insertion into a verified field are not part of this preview. To use a registered HTTPS provider, explicitly pass `--allow-remote` for that invocation. Remote drafting receives the file content and instruction; inspect both first. Arbitrary custom endpoints are loopback-only. The inherited DeskDive advanced routes remain configurable and may send media when explicitly configured; that is separate from RustDive's local fallback and draft command.
 
-| Mode / policy | Behavior | Boundary |
-| --- | --- | --- |
-| `Standard` | Prompts for risky steps via local HUD `Confirm` | Default; MCP cannot approve `Confirm` |
-| `Reduced` | Skips prompts for routine edits | Explicit rules, denials, protected entry stay active |
-| `Unattended` | Also skips built-in high-impact prompts | Local startup only; pause disarms to `Standard` |
-| `Guide` | Observation and visual annotations only | Zero input injection until mode changes |
-| `Watch` | Passive condition checks (default off) | Pause can leave `Watch`/recording active until stopped |
+The draft catalog includes OpenAI, Anthropic, Gemini, xAI, Groq, Mistral, Together, OpenRouter, Magnitude, Ollama, LM Studio, Fireworks, DeepInfra, GitHub Models, NVIDIA, and custom loopback. Subscription/CLI bridges are not verified. Credentials are not copied into the repo.
 
----
+## Windows verification
 
-## Measured across 4 desktop environments
+The diagnostic capture benchmark uses a local config with no model, no input, and no `--gui`. These are capture samples, **not 100 desktop tasks** or end-to-end action timings.
 
-![DeskDive official release binary sizes and native platform timings](assets/deskdive-benchmarks.png)
+| Build | Successful captures | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| Unmodified DeskDive baseline | 20/20 | 231.47 ms | 250.76 ms |
+| RustDive Windows development build | 20/20 | 230.45 ms | 256.95 ms |
 
-Official stripped release binaries span **`14.8-19.5 MiB`** across Linux, macOS, and Windows, all below the `25 MiB` ceiling.
+Both runs used the same Windows host and inherited capture benchmark. These small samples do not establish a performance improvement.
 
-| Platform | Binary size | Measured highlights | Current scope |
-| --- | --- | --- | --- |
-| **Linux X11** | `18.51 MiB` | `5.74 ms` 1080p capture, `10.74 ms` Stop ack | Full capture, input, HUD, and local Confirm |
-| **Linux Wayland** | `18.51 MiB` | KWin `ScreenShot2` `21.24 ms`, Sway `1.0-1.5x` scaling | Capture-only; native input pending hardware pass |
-| **macOS Apple Silicon** | `14.80 MiB` | `5.6-10.6 ms p50` takeover, `60.7 ms` Vision OCR | Native capture and scaling; USB HID pending |
-| **Windows x64** | `19.50 MiB` | `2.6 ms` Escape release, `69.1 ms` UIA focus check | Native capture and input; hardware details in docs |
+| Additional verified smoke | Observed result |
+| --- | --- |
+| Windows Rust library suite, Parakeet enabled | 977 passed, 0 failed, 12 opt-in tests skipped in this suite; the driver and audio smokes below were run separately |
+| Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |
+| Draft CLI, 20 repeated requests, deterministic localhost responder | 20/20 returned the expected preview and `submitted: false`; 44.60 ms p50, 47.18 ms p95 (nearest rank), 1,769.23 ms max |
+| Draft CLI, live Qwen2.5-Coder-7B-Instruct Q4_K_M via local llama.cpp | 2/3 exact-diagnostic checks passed (998.37 and 1,563.89 ms). The cold JSON case took 7,183.63 ms and paraphrased the error instead of naming `JSONDecodeError`. All three returned previews without submitting. |
+| CUA Driver v0.84, one background Win32 fixture button | 323.01 ms from observation through post-dispatch re-observation; test chooser, independently witnessed exactly one `WM_COMMAND` |
+| Parakeet Unified EN 0.6B Q8 CPU, one 2,475 ms WAV | Correct transcript; first two recognized words after 1,040 ms of fed audio and 1,054.34 ms of decode time; full decode 4,219.62 ms, excluding 492.44 ms model load |
+| Windows Graphics Capture, four opt-in platform checks | 3/4 passed. The sequential fresh-frame check timed out waiting for a new WGC frame. |
 
-Complete build matrices, test suites, and hardware-gated limits: [docs/benchmarks.md](docs/benchmarks.md) · [inside-deskdive](https://deskdive.dev/inside-deskdive/).
+The CUA smoke proves the real driver/adapter boundary, not owner routing or model reasoning. The Parakeet smoke feeds a WAV, not a live microphone; this CPU decode took longer than the clip. The integrated owner smoke refused to send input when Windows did not grant foreground ownership of its disposable test window.
 
----
+```powershell
+cargo test --locked --features parakeet --lib
+Set-Content -Path local-bench.toml -Value 'version = 2'
+.\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
+```
 
-## Architecture
+The [release acceptance contract](docs/rustdive-acceptance.md) tracks open evidence. Continuous active-window CUA streaming, live mic and physical takeover, terminal insertion, and 100 distinct real Windows tasks with timing are **not release-verified**. No 100-task score is published. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 
-![DeskDive four-layer architecture](assets/deskdive-how-it-works.png)
+## Documentation and credits
 
-DeskDive keeps safety checks outside the model. Every request from the UI, CLI, MCP host, or foreground agent passes through a single local daemon that enforces permissions and local `Confirm` gates before routing to interchangeable models and native OS backends. See [docs/architecture.md](docs/architecture.md).
-
----
-
-## Safety and data boundary
-
-| Command / mode | What leaves this computer | Destination |
-| --- | --- | --- |
-| `deskdive self-check` | Nothing (strictly offline local checks) | Local machine |
-| `doctor` / `doctor --auth` | Unauth probes / auth HTTP catalog + WS handshakes (no media) | Configured endpoints |
-| Local `Ollama` on `127.0.0.1` | Nothing leaves device (LAN hosts DO leave device) | Loopback `127.0.0.1` |
-| Cloud HTTP / Realtime APIs | HUD-excluded frames, prompts, optional mic audio | Configured provider URL |
-
-No built-in analytics or crash uploader. Full data-flow matrix, `zeroize` limits, and operational logging guarantees: [SECURITY.md](SECURITY.md) · [what-leaves-your-computer](https://deskdive.dev/what-leaves-your-computer/).
-
----
-
-## DeskDive vs OpenAI Skydive
-
-| Dimension | DeskDive | OpenAI Skydive |
-| --- | --- | --- |
-| License | `MIT OR Apache-2.0` | Proprietary |
-| Models | Any local or cloud model across 5 roles | OpenAI models only |
-| Platforms | Linux (X11 & Wayland), macOS, Windows | macOS & Windows ChatGPT app (no Linux) |
-| Interfaces | 8-lang TUI, 18/19 CLI (`--json`), MCP, `agent_shell` | Consumer desktop app UI |
-| Distribution | Single binary (`<= 25 MiB`), BYO keys or local | Subscription tier (see dated pages) |
-
-Dated pricing, regional access, and tradeoff notes: [comparison](https://deskdive.dev/openai-skydive-alternative/) · [cost math](https://deskdive.dev/skydive-cost-math/) · [EEA/UK/CH](https://deskdive.dev/openai-skydive-alternative-eu-uk/).
-
----
-
-## FAQ
-
-- **Do I need a GPU or paid API key?** No. `self-check`, `doctor`, and default `motor`/`verify` run without CUDA; local `Ollama` works offline on loopback.
-- **Does DeskDive replace my coding agent?** No. Hosts launch `deskdive mcp` keeping their providers intact, or DeskDive launches an installed CLI. See [docs/host-protocol.md](docs/host-protocol.md#host-and-preset-compatibility-notes) for per-CLI compatibility.
-- **What works on Wayland, macOS, and Windows?** X11 is full-featured; Wayland is capture-only pending hardware verification; macOS and Windows run natively with documented hardware-gated items in [docs/benchmarks.md](docs/benchmarks.md).
-- **What data leaves my computer?** Only `127.0.0.1`, `::1`, and `localhost` stay on device; LAN and cloud providers receive configured payloads. See [what-leaves-your-computer](https://deskdive.dev/what-leaves-your-computer/).
-- **Can MCP approve Confirm or override Unattended?** No. `Confirm` requires a local HUD click. `Unattended` can skip built-in high-impact prompts when chosen at local startup, while denials and protected entry remain active.
-- **How do I verify official binaries?** Download only from GitHub Releases or `deskdive.dev` and check `SHA256SUMS`. Current signing disclosure: [SECURITY.md](SECURITY.md#current-signing-and-audit-status).
-
----
-
-## Documentation and community
-
-- **Guides**: [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [CLI &amp; TUI](docs/cli-and-tui.md) · [Host Protocol](docs/host-protocol.md) · [Realtime](docs/realtime.md) · [Session Events](docs/session-events.md) · [Benchmarks](docs/benchmarks.md) · [macOS](docs/macos.md) · [Windows](docs/windows.md) · [Wayland &amp; X11](docs/wayland.md)
-- **Web & AI**: [deskdive.dev](https://deskdive.dev/) · [v0.5.0 Note](https://deskdive.dev/notes/v0-5-architecture/) · [Privacy](https://deskdive.dev/what-leaves-your-computer/) · [`latest.json`](https://deskdive.dev/latest.json) · [`llms.txt`](https://deskdive.dev/llms.txt) · [`SKILL.md`](skills/deskdive/SKILL.md)
-- **Community**: [Discussions](https://github.com/lymvista/DeskDive/discussions) · [CONTRIBUTING.md](CONTRIBUTING.md) · [GOVERNANCE.md](GOVERNANCE.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md) · [SECURITY.md](SECURITY.md#current-signing-and-audit-status) · [NOTICE](NOTICE) · [`MIT`](LICENSE-MIT) OR [`Apache-2.0`](LICENSE-APACHE)
-
-<sub><strong>Official site &amp; downloads ONLY:</strong> <a href="https://deskdive.dev/">deskdive.dev</a> and <a href="https://github.com/lymvista/DeskDive/releases">GitHub Releases</a>. <code>deskdive.org</code> is an unofficial third-party site not affiliated with DeskDive.</sub>
-
----
-
-## Star History
-
-If DeskDive saves you time or helps your agents work across the desktop, consider starring the repository.
-
-<a href="https://www.star-history.com/#lymvista/DeskDive&amp;Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lymvista/DeskDive&amp;type=Date&amp;theme=dark">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=lymvista/DeskDive&amp;type=Date">
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=lymvista/DeskDive&amp;type=Date">
-  </picture>
-</a>
+- [Change log](CHANGELOG.md) · [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [MCP and host protocol](docs/host-protocol.md) · [CLI and TUI](docs/cli-and-tui.md) · [Inherited benchmark methods](docs/benchmarks.md)
+- [DeskDive upstream documentation and releases](https://github.com/lymvista/DeskDive), [CUA Driver](https://github.com/trycua/cua), and [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
+- Licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). See [NOTICE](NOTICE) and [SECURITY.md](SECURITY.md). Upstream releases and documentation describe DeskDive, not this fork's test results.

@@ -456,6 +456,9 @@ trait Surfaces {
     fn supports_transient_canvas(&self) -> bool {
         false
     }
+    fn uses_rustdive_orb(&self) -> bool {
+        false
+    }
     fn displays(&self) -> ResultOf<Vec<crate::desktop::MonitorInfo>>;
     fn ui_scale(&self, display: &crate::desktop::MonitorInfo) -> ResultOf<f32> {
         Ok(display.scale_factor as f32)

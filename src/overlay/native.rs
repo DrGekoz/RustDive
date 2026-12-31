@@ -1379,6 +1379,54 @@ impl<S: Surfaces> Hud<S> {
         result
     }
 
+    fn wants_windows_orb(&self, scene: &Scene, layout: &PillLayout) -> bool {
+        let min_width = (112. * layout.scale).ceil() as u32;
+        self.windows.uses_rustdive_orb()
+            && self.live
+            && self.options.style == HudStyle::Pill
+            && !self.chrome.compact
+            && matches!(
+                scene.pill,
+                PillState::Ready | PillState::Listening | PillState::Running
+            )
+            && self.context.presentation == HudPresentation::None
+            && !self.handoff_active()
+            && !self.chrome.private_handoff(&self.context)
+            && self.context.notice.is_none()
+            && !layout.sharing
+            && layout.recording.is_none()
+            && layout.details.is_none()
+            && layout.host.width >= min_width
+            && layout.host.height >= (44. * layout.scale).ceil() as u32
+    }
+
+    fn orb_note(&self, state: &PillState) -> Option<String> {
+        use crate::i18n::{I18nCatalog, MsgKey};
+        let locale = self.options.locale;
+        let catalog = I18nCatalog::new(locale);
+        if self.chrome.open || self.retired || self.replay_visible {
+            return None;
+        }
+        if let Some(text) = self
+            .context
+            .voice_line
+            .as_ref()
+            .and_then(|v| v.label(locale))
+        {
+            return Some(text.to_owned());
+        }
+        if let Some(reply) = self.chrome.foreground().and_then(|f| f.reply.as_ref()) {
+            return Some(reply.preview().to_owned());
+        }
+        let state = match state {
+            _ if self.chrome.model.settings.muted => MsgKey::StatusMicMuted,
+            PillState::Listening => MsgKey::StatusListening,
+            PillState::Running => MsgKey::StatusRunning,
+            _ => return None,
+        };
+        Some(catalog.text(state).to_owned())
+    }
+
     fn draw_scene(&mut self, scene: Scene, authoritative: bool) -> ResultOf<()> {
         let workspace = self.windows.workspace()?;
         let mut layout = self.layout(&scene, workspace)?;
@@ -1398,6 +1446,10 @@ impl<S: Surfaces> Hud<S> {
             &mut layout,
             &mut self.renderer.fonts,
         );
+        if self.wants_windows_orb(&scene, &layout) {
+            layout.make_windows_orb(self.windows.supports_text_entry());
+            self.chrome.place_pill(&mut layout, &options);
+        }
         let transient = self.windows.supports_transient_canvas();
 
         let share = self.options.share_annotations
@@ -1497,6 +1549,12 @@ impl<S: Surfaces> Hud<S> {
             self.shared.trail.lock().unwrap().reset(None);
         }
         let repaint = self.retire_voice(now) || repaint;
+        // Privacy, review and editor transitions may replace the compact face.
+        if let (Some(scene), Some(layout)) = (&self.scene, &self.layout) {
+            if self.wants_windows_orb(scene, layout) != layout.windows_orb {
+                return self.draw_scene(scene.clone(), false);
+            }
+        }
         let expired = self.animation.expire_phase(now);
         if expired && self.chrome.compact {
             self.chrome.motion.request_frame(now);
@@ -1589,6 +1647,9 @@ impl<S: Surfaces> Hud<S> {
             .pause_cause
             .filter(|_| *state == PillState::Paused && !self.retired);
         let repaint = self.chrome.panel_status(cause, passive.is_some()) || repaint;
+        if layout.windows_orb && self.transient && !captures_canvas {
+            cues.orb_note = self.orb_note(state);
+        }
         let compact = self.chrome.compact;
         if compact && repaint {
             self.pill = Some(self.chrome.draw(
@@ -1611,10 +1672,12 @@ impl<S: Surfaces> Hud<S> {
         }
         if repaint && !compact {
             layout.muted = self.chrome.model.settings.muted;
-            let reflow = matches!(
-                state,
-                PillState::Ready | PillState::Running | PillState::Listening
-            ) && !moving;
+            let reflow = !layout.windows_orb
+                && matches!(
+                    state,
+                    PillState::Ready | PillState::Running | PillState::Listening
+                )
+                && !moving;
             if reflow {
                 // Measure from the quiet face at the destination dock. Speech can
                 // grow left of Stop only where the new work area has room.
