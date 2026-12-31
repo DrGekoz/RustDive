@@ -34,7 +34,7 @@ name: RustDive desktop host preflight
         required: true
         default: false
       owner_safety:
-        description: "Check chooser abstention and stale control refusal on owned Win32 fixtures"
+        description: "Check fallback refusal on abstention, stale control, and an owned foreground switch"
         type: boolean
         required: true
         default: false
@@ -173,10 +173,10 @@ jobs:
           path: ${{ runner.temp }}/rustdive-owner-fixture-bench.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Check native miss refuses abstention and a changed owned control without dispatch
+      - name: Check native miss refuses abstention, changed control, and switched foreground without dispatch
         if: inputs.owner_safety
         run: python -I -B tools/rustdive_owner_safety.py --exe "%CD%\target\debug\deskdive.exe" --cua "%RUSTDIVE_TEST_CUA%" --scratch "%RUNNER_TEMP%"
-      - name: Retain only the two owner safety verdicts
+      - name: Retain only the owner safety verdicts
         if: ${{ always() && inputs.owner_safety }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

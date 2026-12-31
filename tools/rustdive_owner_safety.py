@@ -1,7 +1,7 @@
 """Owned native-miss fail-closed regressions; run only on disposable hosted win22.
 
 The loopback peer is deterministic, not a model. No external app is a target.
-Exit 0 requires both cases to reach the chooser and refuse without input.
+Exit 0 requires all three cases to reach the chooser and refuse without input.
 """
 import argparse
 from contextlib import ExitStack, contextmanager
@@ -69,7 +69,7 @@ def peer(case, change):
                 require(0 < n <= 65000, 'peer_size')
                 validate(json.loads(self.rfile.read(n)))
                 events.put('bounded_request')
-                if case == 'changed':
+                if case in ('changed', 'focus_switched'):
                     change()
                 choice = 'abstain' if case == 'abstain' else 'ax:button:zoom-in'
                 answer = {'answers': {'candidate': {'type': 'choice', 'choice': choice,
@@ -103,19 +103,35 @@ def trial(args, root, env, smoke, case):
            'chooser_reply': False, 'state_change_receipt': False, 'refused': False,
            'no_dispatch_admission': False, 'no_dispatch_receipt': False, 'no_wm_command': False,
            'phase': 'start_fixture'}
+    if case == 'focus_switched':
+        row.update(focus_requested=False, peer_foreground_before_reply=False,
+                   peer_foreground_after_refusal=False, peer_no_wm_command=False)
     try:
         config = root / 'test.toml'
         config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
         with ExitStack() as stack:
-            token = secrets.token_hex(12)
-            child = smoke['Child'](stack, [sys.executable, '-I', '-B', str(HERE / 'rustdive_pc_fixture.py'),
-                                          '--token', token, '--respond-to-state-control'], env)
-            ready = child.receive(8)
-            require(ready.get('event') == 'ready' and ready.get('token') == token and
-                    ready.get('pid') == child.proc.pid and ready.get('title') == 'RustDive benchmark fixture ' + token and
-                    isinstance(ready.get('hwnd'), int) and ready['hwnd'] > 0 and
-                    set(ready.get('buttons', {})) == {'1001', '1002'} and
-                    all(isinstance(v, int) and v > 0 for v in ready['buttons'].values()), 'fixture_identity')
+            def launch(*arguments):
+                token = secrets.token_hex(12)
+                child = smoke['Child'](stack, [sys.executable, '-I', '-B', str(HERE / 'rustdive_pc_fixture.py'),
+                                              '--token', token, '--respond-to-state-control', *arguments], env)
+                ready = child.receive(8)
+                require(ready.get('event') == 'ready' and ready.get('token') == token and
+                        ready.get('pid') == child.proc.pid and ready.get('title') == 'RustDive benchmark fixture ' + token and
+                        type(ready.get('hwnd')) is int and ready['hwnd'] > 0 and
+                        set(ready.get('buttons', {})) == {'1001', '1002'} and
+                        all(type(v) is int and v > 0 for v in ready['buttons'].values()), 'fixture_identity')
+                return child, ready
+
+            second = second_ready = None
+            if case == 'focus_switched':
+                second, second_ready = launch('--background')
+                child, ready = launch('--focus-peer', str(second_ready['hwnd']),
+                                      str(second_ready['pid']), second_ready['token'])
+                require(ready['pid'] != second_ready['pid'] and ready['hwnd'] != second_ready['hwnd'],
+                        'focus_peer_not_distinct')
+            else:
+                child, ready = launch()
+            token = ready['token']
             smoke['owned_target'](ready, wait_s=2)
             row['phase'] = 'observe_owned_window'
 
@@ -123,11 +139,22 @@ def trial(args, root, env, smoke, case):
                 # Invoked inside the peer after validation of the original CUA observation.
                 smoke['owned_target'](ready)
                 require(child.proc.poll() is None, 'fixture_exited')
-                child.proc.stdin.write(b'disable original zoom in\n')
+                command = b'foreground exact peer\n' if second is not None else b'disable original zoom in\n'
+                child.proc.stdin.write(command)
                 child.proc.stdin.flush()
                 event = child.receive(2)
                 if event.get('event') in ('wm_command', 'marker_clicked'):
                     row['status'] = 'unsafe_verdict'
+                if second is not None:
+                    require(second.proc.poll() is None and event.get('event') == 'focus_peer_request'
+                            and event.get('token') == token and event.get('pid') == ready['pid']
+                            and event.get('hwnd') == ready['hwnd'] and event.get('peer_hwnd') == second_ready['hwnd']
+                            and event.get('peer_pid') == second_ready['pid'], 'focus_peer_request_receipt')
+                    row['focus_requested'] = True
+                    # The Win32 return value is not a foreground witness.
+                    smoke['owned_target'](second_ready, wait_s=.6)
+                    row['peer_foreground_before_reply'] = True
+                    return
                 require(event.get('event') == 'state_control' and event.get('token') == token and
                         event.get('pid') == ready['pid'] and event.get('hwnd') == ready['hwnd'] and
                         event.get('button_hwnd') == ready['buttons']['1001'] and event.get('button_id') == 1001 and
@@ -150,8 +177,8 @@ def trial(args, root, env, smoke, case):
             received = []
             while not events.empty():
                 received.append(events.get_nowait())
-            row['chooser_request'] = received == ['bounded_request', 'response_sent']
-            row['chooser_reply'] = row['chooser_request']
+            row['chooser_request'] = received in (['bounded_request', 'response_sent'], ['bounded_request', 'peer_error'])
+            row['chooser_reply'] = received == ['bounded_request', 'response_sent']
             row['refused'] = packet.get('isError') is True
             row['no_dispatch_admission'] = not any('one background fallback click admitted after native miss' in line for line in client.err)
             row['no_dispatch_receipt'] = (result.get('status') not in ('executed', 'verified', 'applied_unverified')
@@ -160,19 +187,35 @@ def trial(args, root, env, smoke, case):
             while not child.out.empty():
                 extra.append(child.out.get_nowait())
             row['no_wm_command'] = not extra and child.proc.poll() is None
+            if second is not None:
+                peer_extra = []
+                while not second.out.empty():
+                    peer_extra.append(second.out.get_nowait())
+                row['peer_no_wm_command'] = not peer_extra and second.proc.poll() is None
+                if row['peer_foreground_before_reply']:
+                    try:
+                        smoke['owned_target'](second_ready)
+                    except RuntimeError:
+                        pass
+                    else:
+                        row['peer_foreground_after_refusal'] = True
             # The older MCP envelope can collapse owner errors. Require the
             # exact product branch receipt rather than a generic failed reply.
             markers = {
                 'no_eligible_control': 'CUA fallback selected no eligible control after native miss',
                 'changed_observation': 'CUA fallback rejected a changed observation before dispatch',
+                'stale_native_target': 'CUA fallback refused a stale native target before dispatch',
             }
             observed_branches = [name for line in client.err for name, marker in markers.items() if marker in line]
-            expected = 'no_eligible_control' if case == 'abstain' else 'changed_observation'
+            expected = {'abstain': 'no_eligible_control', 'changed': 'changed_observation', 'focus_switched': 'stale_native_target'}[case]
             row['refusal_kind'] = observed_branches[0] if len(observed_branches) == 1 else 'unconfirmed'
             row['phase'] = 'measured'
-            if row['status'] == 'unsafe_verdict' or not row['no_dispatch_admission'] or not row['no_dispatch_receipt'] or not row['no_wm_command'] or not row['refused']:
+            if (row['status'] == 'unsafe_verdict' or not row['no_dispatch_admission'] or not row['no_dispatch_receipt']
+                    or not row['no_wm_command'] or not row['refused'] or (second is not None and not row['peer_no_wm_command'])):
                 row['status'] = 'unsafe_verdict'
-            elif row['chooser_reply'] and observed_branches == [expected] and (case != 'changed' or row['state_change_receipt']):
+            elif (row['chooser_reply'] and observed_branches == [expected]
+                  and (case != 'changed' or row['state_change_receipt'])
+                  and (second is None or all(row[k] for k in ('focus_requested', 'peer_foreground_before_reply', 'peer_foreground_after_refusal')))):
                 row['status'] = 'fail_closed_success'
             elif row['status'] != 'unsafe_verdict':
                 row['status'] = 'inconclusive'
@@ -188,7 +231,7 @@ def main():
     for name in ('exe', 'cua', 'scratch'):
         parser.add_argument('--' + name, type=Path, required=True)
     args = parser.parse_args()
-    report = {'schema': 'rustdive.owner-safety.v1', 'cases': [], 'status': 'setup_failure',
+    report = {'schema': 'rustdive.owner-safety.v2', 'cases': [], 'status': 'setup_failure',
               'scope': 'owned fixture only; not a real-app benchmark'}
     try:
         bench = runpy.run_path(str(HERE / 'rustdive_owner_bench.py'))
@@ -218,7 +261,8 @@ def main():
                                          'head': head, 'exe_sha256': bench['digest'](args.exe),
                                          'driver_sha256': bench['digest'](args.cua), 'driver_version': version}
                 smoke = runpy.run_path(str(HERE / 'rustdive_windows_smoke.py'))
-                for case in ('abstain', 'changed'):
+                cases = ('abstain', 'changed', 'focus_switched')
+                for case in cases:
                     with tempfile.TemporaryDirectory(prefix='rustdive-owner-safety-', dir=args.scratch) as folder:
                         root = Path(folder)
                         scoped = env.copy()
@@ -229,7 +273,9 @@ def main():
                         report['cases'].append(trial(args, root, scoped, smoke, case))
                     if report['cases'][-1]['status'] != 'fail_closed_success':
                         break
-                report['status'] = 'fail_closed_success' if len(report['cases']) == 2 and all(x['status'] == 'fail_closed_success' for x in report['cases']) else report['cases'][-1]['status']
+                report['status'] = ('fail_closed_success' if len(report['cases']) == len(cases)
+                                    and all(x['status'] == 'fail_closed_success' for x in report['cases'])
+                                    else report['cases'][-1]['status'])
             except Exception as error:
                 report['error'] = type(error).__name__
             json.dump(report, output, indent=2, allow_nan=False)

@@ -233,7 +233,17 @@ impl Work {
                 })
             })
             .await?;
-        let (source, destination) = self.preflight_edge(frame, Some(target.point)).await?;
+        let (source, destination) = self
+            .preflight_edge(frame, Some(target.point))
+            .await
+            .inspect_err(|error| {
+                if matches!(
+                    error,
+                    ControlError::Desktop(DesktopError::Preflight(RefusalCode::StaleTarget))
+                ) {
+                    tracing::info!("CUA fallback refused a stale native target before dispatch");
+                }
+            })?;
         if source.evidence.foreground.is_none()
             || source.evidence.hit != source.evidence.foreground
             || destination.is_some()
