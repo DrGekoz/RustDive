@@ -237,7 +237,7 @@ impl Work {
         {
             return Err(attempt.refuse(RefusalCode::StaleTarget));
         }
-        tracing::info!(target: "rustdive::cua", "one background fallback click admitted after native miss");
+        tracing::info!("one background fallback click admitted after native miss");
         let started_at = Instant::now();
         // A cancelled or failed external RPC may have reached Windows. Set
         // Uncertain before polling it; nothing can replay this attempt.

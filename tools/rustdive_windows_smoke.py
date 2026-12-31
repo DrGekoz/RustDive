@@ -208,7 +208,7 @@ def direct_native_miss(args, root, env, url, http_events):
     config = root / 'test.toml'
     config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
     env = env | {'RUSTDIVE_CUA_DRIVER': str(args.cua), 'RUSTDIVE_JEV_ENDPOINT': url,
-                 'RUSTDIVE_JEV_MODEL': 'fixture', 'RUST_LOG': 'warn,rustdive::cua=info'}
+                 'RUSTDIVE_JEV_MODEL': 'fixture'}
     with ExitStack() as children:
         token = secrets.token_hex(12)
         fixture = Child(children, [sys.executable, str(Path(__file__).with_name('rustdive_pc_fixture.py')),
@@ -218,7 +218,7 @@ def direct_native_miss(args, root, env, url, http_events):
                 ready['pid'] == fixture.proc.pid, 'fixture readiness identity mismatch')
         owned_target(ready, wait_s=2)
         client = Mcp(children, [str(args.exe), 'mcp', '--headless', '--standalone',
-                               '--config', str(config), '--log', 'warn,rustdive::cua=info'], env)
+                               '--config', str(config), '--log', 'warn,control=info'], env)
         meta, _ = client.tool('desktop_observe', {'max_size': [640, 360]})
         observed = meta.get('active_window') or {}
         require(re.fullmatch(r'0x[0-9a-fA-F]+', observed.get('id', '')) and
