@@ -22,8 +22,9 @@ HERE = Path(__file__).resolve().parent
 FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
          'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64', 'ImageOS': 'win22'}
 BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
-STAGES = (b'witness-started', b'root-bound', b'tree-walk', b'text-pattern-bound',
-          b'visible-ranges-read', b'focused-element-read', b'witness-finished')
+STAGES = (b'witness-started', b'native-uia-started', b'root-bound', b'focused-element-read',
+          b'focused-descendant-bound', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
+          b'next-range-bound', b'bounded-text-read', b'witness-finished')
 
 
 def qualifies_runner(env, windows_build, product_type, platform):
@@ -123,6 +124,8 @@ def run(args, report):
     require(args.terminal.is_absolute() and args.terminal.resolve(strict=True).is_relative_to(args.scratch.resolve())
             and args.terminal.name == 'WindowsTerminal.exe', 'expected an absolute, hosted portable Terminal executable')
     require(args.terminal.with_name('.portable').is_file(), 'not an isolated portable Terminal')
+    witness = args.scratch / 'terminal-pane-witness.exe'
+    require(witness.is_file() and witness.resolve(strict=True) == witness, 'expected the hosted native witness binary')
     report['windows_build'] = version.build
     report['head'] = os.environ.get('GITHUB_SHA')
     allowed = {'SYSTEMROOT', 'WINDIR', 'PATH', 'COMSPEC', 'PATHEXT', *(key.upper() for key in FLAGS)}
@@ -136,16 +139,7 @@ def run(args, report):
             personal = root / key.lower()
             personal.mkdir()
             env[key] = str(personal)
-        framework = Path(env['SYSTEMROOT']) / 'Microsoft.NET/Framework64/v4.0.30319'
-        witness = root / 'terminal-pane-witness.exe'
-        compilation = subprocess.run([str(framework/'csc.exe'), '/nologo', '/warnaserror+', '/target:exe',
-                                      f'/out:{witness}', f'/r:{framework / "WPF/UIAutomationClient.dll"}',
-                                      f'/r:{framework / "WPF/UIAutomationTypes.dll"}',
-                                      str(HERE/'rustdive_terminal_pane_witness.cs')], env=env, cwd=root,
-                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
-                                     creationflags=subprocess.CREATE_NO_WINDOW)
-        report['uia_witness_compile_exit'] = compilation.returncode
-        require(compilation.returncode == 0 and witness.is_file(), 'could not compile isolated UI Automation witness')
+        report['uia_witness_sha256'] = hashlib.sha256(witness.read_bytes()).hexdigest()
         startup = time.monotonic()
         p = subprocess.Popen([args.terminal, '-w', 'new', '--size', '100,25', 'new-tab', '--title', 'RUSTDIVE-TAB-'+nonce,
                               '--suppressApplicationTitle', sys.executable, '-I', '-B', str(Path(__file__).resolve()),

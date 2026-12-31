@@ -263,6 +263,13 @@ jobs:
       - name: Test the read-only admission and correct runner gate
         shell: cmd
         run: python -I -B -m unittest discover -s tools -p test_rustdive_terminal_pane.py
+      - name: Build and check the native UI Automation witness without opening a window
+        shell: cmd
+        run: |
+          call tools\rustdive_terminal_pane_witness.cmd "%RUNNER_TEMP%"
+          if errorlevel 1 exit /b 1
+          "%RUNNER_TEMP%\terminal-pane-witness.exe" 0 1 positive negative
+          if not "%ERRORLEVEL%"=="2" exit /b 1
       - name: Unpack exact Microsoft Windows Terminal and verify executable signature
         shell: pwsh
         env:
