@@ -251,6 +251,11 @@ pub(super) fn blocking_preflight(
 pub(super) trait Driver: Clone + Send + Sync + 'static {
     fn core(&self) -> &DesktopCore;
     const NATIVE_SEMANTICS: bool = false;
+    fn foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        Err(DesktopError::Unavailable(
+            "Native foreground window capture unavailable".into(),
+        ))
+    }
     /// Opt in only when exact physical strokes can be released after a layout change.
     fn supports_bounded_hold(&self) -> bool {
         false
@@ -620,11 +625,11 @@ impl DesktopCore {
         })
     }
 
-    fn probe_origin(&self) -> Instant {
+    pub(super) fn probe_origin(&self) -> Instant {
         *self.probe_origin.get_or_init(Instant::now)
     }
 
-    fn admit_capture(
+    pub(super) fn admit_capture(
         &self,
         binding: crate::surface::SurfaceBindingRef,
         window: Option<&WindowIdentity>,
@@ -1590,6 +1595,10 @@ impl VisibilityOutcome {
 }
 
 impl<D: Driver> DesktopBackend for D {
+    fn open_foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        self.foreground_window_feed()
+    }
+
     fn visibility_revision(&self) -> u64 {
         self.core().visibility.lock().unwrap().current.revision
     }

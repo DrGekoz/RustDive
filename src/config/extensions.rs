@@ -146,6 +146,8 @@ impl std::fmt::Debug for ExternalSurfaceSettings {
 pub struct FrameTapSettings {
     pub enabled: bool,
     pub max_fps: u8,
+    #[serde(skip_serializing_if = "crate::control::is_false")]
+    pub foreground_window: bool,
 }
 
 impl Default for FrameTapSettings {
@@ -153,6 +155,7 @@ impl Default for FrameTapSettings {
         Self {
             enabled: false,
             max_fps: crate::surface::frame::DEFAULT_FPS,
+            foreground_window: false,
         }
     }
 }
@@ -294,6 +297,29 @@ mod tests {
             );
             assert!(AppConfig::from_toml_str(&format!("[{section}]\ntypo = true")).is_err());
         }
+    }
+
+    #[test]
+    fn foreground_window_feed_is_explicit_local_and_allowlisted() {
+        let config = "[frame_tap]\nenabled = true\nforeground_window = true";
+        assert!(AppConfig::from_toml_str(config).is_err());
+        let allowed = "[privacy]\nallowed_apps = ['notepad.exe']";
+        let active = format!("{config}\n{allowed}");
+        if cfg!(windows) {
+            let app = AppConfig::from_toml_str(&active).unwrap();
+            assert_eq!(
+                AppConfig::from_toml_str(&toml::to_string(&app).unwrap()).unwrap(),
+                app
+            );
+        } else {
+            assert!(AppConfig::from_toml_str(&active).is_err());
+        }
+        let off = active.replace("enabled = true", "enabled = false");
+        assert!(AppConfig::from_toml_str(&off).is_err());
+        let external = format!(
+            "{active}\n[surface]\nsource = 'external'\n[surface.external]\nprogram = 'adapter'"
+        );
+        assert!(AppConfig::from_toml_str(&external).is_err());
     }
 
     #[test]

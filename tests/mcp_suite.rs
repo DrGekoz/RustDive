@@ -210,6 +210,7 @@ async fn handoff_fixture() -> (Arc<Harness>, ControlHandle, Arc<semantic_fixture
         io: io.clone(),
         semantics: Arc::new(SemanticCoordinator::new(provider.clone())),
         exclusion: true.into(),
+        foreground: None,
     });
     let control = recorder.start_with(desktop, io.clone()).await;
     (io, control, provider)
