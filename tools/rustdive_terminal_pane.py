@@ -22,6 +22,8 @@ HERE = Path(__file__).resolve().parent
 FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
          'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64', 'ImageOS': 'win22'}
 BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
+STAGES = (b'powershell-started', b'assemblies-loaded', b'root-bound', b'tree-walk', b'text-pattern-bound',
+          b'visible-ranges-read', b'focused-element-read', b'witness-finished')
 
 
 def qualifies_runner(env, windows_build, product_type, platform):
@@ -38,6 +40,12 @@ def admit_observation(seen):
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def record_uia_stages(report, output):
+    lines = (output or b'').splitlines()
+    report['uia_stages'] = [s.decode('ascii') for s in STAGES if b'RD-STAGE:'+s in lines]
+    return [line for line in lines if line.startswith(b'{')]
 
 
 def source(directory):
@@ -156,14 +164,20 @@ def run(args, report):
             if not report['owned_foreground_before']:
                 report['reason'] = 'owned Terminal did not gain normal foreground; pane read remains isolated and no input is possible'
             power = Path(env['SYSTEMROOT'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-            query = subprocess.run([str(power), '-NoProfile', '-NonInteractive', '-STA', '-File',
-                                    str(HERE/'rustdive_terminal_pane_witness.ps1'), '-NativeHandle', str(owned[0]),
-                                    '-Owner', str(p.pid), '-Expected', f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic',
-                                    '-Absent', f'RUSTDIVE-ABSENT-{nonce}'], env=env, cwd=root, stdin=subprocess.DEVNULL,
-                                   capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                query = subprocess.run([str(power), '-NoProfile', '-NonInteractive', '-STA', '-File',
+                                        str(HERE/'rustdive_terminal_pane_witness.ps1'), '-NativeHandle', str(owned[0]),
+                                        '-Owner', str(p.pid), '-Expected', f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic',
+                                        '-Absent', f'RUSTDIVE-ABSENT-{nonce}'], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                       capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+            except subprocess.TimeoutExpired as error:
+                record_uia_stages(report, error.stdout)
+                raise ValueError('bounded UI Automation witness timed out') from None
             report['uia_witness_exit'] = query.returncode
+            rows = record_uia_stages(report, query.stdout)
             require(query.returncode == 0 and 0 < len(query.stdout) <= 2048, 'visible range witness did not produce a receipt')
-            observed = json.loads(query.stdout)
+            require(len(rows) == 1, 'visible range witness did not produce exactly one receipt')
+            observed = json.loads(rows[0])
             require(isinstance(observed, dict) and set(observed) == BOOLEAN | {'matches', 'focused_matches'}
                     and all(type(observed[k]) is bool for k in BOOLEAN)
                     and all(type(observed[k]) is int and 0 <= observed[k] <= 96 for k in ('matches', 'focused_matches')),

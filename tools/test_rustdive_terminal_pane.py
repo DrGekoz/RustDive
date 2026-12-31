@@ -1,10 +1,18 @@
 """Fail-closed contract for the independent Windows Terminal pane witness."""
 import unittest
 
-from rustdive_terminal_pane import admit_observation, qualifies_runner
+from rustdive_terminal_pane import admit_observation, qualifies_runner, record_uia_stages
 
 
 class TerminalPaneTests(unittest.TestCase):
+    def test_partial_worker_output_exposes_only_known_stage_names(self):
+        report = {}
+        data = b'RD-STAGE:powershell-started\r\nRD-STAGE:private-string\r\nRD-STAGE:root-bound\n'
+        self.assertEqual(record_uia_stages(report, data), [])
+        self.assertEqual(report, {'uia_stages': ['powershell-started', 'root-bound']})
+        self.assertEqual(record_uia_stages(report, None), [])
+        self.assertEqual(report, {'uia_stages': []})
+
     def test_only_the_matching_pane_can_supply_a_visible_diagnostic(self):
         seen = dict(owner_matches=True, matches=1, focused_matches=1, runtime_id_present=True,
                     exact_text_matches=True, exact_pane_input_surface=True, complete=True)

@@ -5,7 +5,17 @@ param(
     [Parameter(Mandatory = $true)][string]$Absent
 )
 $ErrorActionPreference = 'Stop'
+$script:Markers = @{}
+function Mark([string]$Stage) {
+    if (!$script:Markers.ContainsKey($Stage)) {
+        $script:Markers[$Stage] = $true
+        [Console]::Out.WriteLine('RD-STAGE:' + $Stage)
+        [Console]::Out.Flush()
+    }
+}
+Mark 'powershell-started'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Mark 'assemblies-loaded'
 $info = [ordered]@{
     owner_matches = $false; matches = 0; focused_matches = 0; runtime_id_present = $false;
     exact_text_matches = $false; exact_pane_input_surface = $false; complete = $false
@@ -16,6 +26,7 @@ try {
         throw 'unbound automation root'
     }
     $info.owner_matches = $true
+    Mark 'root-bound'
     $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
     $pending = [System.Collections.Generic.Queue[System.Windows.Automation.AutomationElement]]::new()
     $pending.Enqueue($root)
@@ -25,6 +36,7 @@ try {
         $el = $pending.Dequeue()
         $visited += 1
         if ($el.Current.ProcessId -ne $Owner) { continue }
+        Mark 'tree-walk'
         $child = $walker.GetFirstChild($el)
         while ($null -ne $child -and ($visited + $pending.Count) -lt 96) {
             $pending.Enqueue($child)
@@ -34,7 +46,9 @@ try {
         if ($el.Current.IsPassword -or $el.Current.IsOffscreen) { continue }
         $pattern = $null
         if (!$el.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { continue }
+        Mark 'text-pattern-bound'
         $ranges = $pattern.GetVisibleRanges()
+        Mark 'visible-ranges-read'
         if ($ranges.Count -gt 32) { throw 'too many visible ranges' }
         $positive = $false
         foreach ($range in $ranges) {
@@ -54,6 +68,7 @@ try {
             $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
             # Compare native UIA identity; the pane is not assumed to be an Edit control.
             $info.exact_pane_input_surface = $null -ne $focus -and $focus.Equals($el)
+            Mark 'focused-element-read'
         }
     }
     $info.complete = $pending.Count -eq 0
@@ -62,4 +77,5 @@ try {
     # Deliberately omit provider/exception strings, names and window text from the receipt.
     $info.complete = $false
 }
+Mark 'witness-finished'
 $info | ConvertTo-Json -Compress
