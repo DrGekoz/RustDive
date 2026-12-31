@@ -30,9 +30,18 @@ Both the product's semantic observation and the independent title witness agreed
 
 ## RD-086: Edge tab retention
 
-The [loopback tab pilot](https://github.com/DrGekoz/RustDive/actions/runs/52926111039) on Windows Server 2022 received a `verified` RustDive reply for a native Enter, and the private server served both test pages. The observer did not independently establish that the second tab was visible and that the first tab was retained. The harness stopped without sending any tab-switch keys and confirmed cleanup of the owned browser. Two page requests are not tab-retention evidence. The [retry with fresh browser challenges](https://github.com/DrGekoz/RustDive/actions/runs/52927193199) also witnessed only page 1, although both pages were served and RustDive verified Enter. It sent no tab-switch keys and cleaned up its owned browser. RD-086 remains unverified; neither pilot is a timing run.
+[Passed on GitHub's isolated Windows Server 2022 x64 desktop](https://github.com/DrGekoz/RustDive/actions/runs/52931624359) (Windows build 20348, Edge `159.0.4402.55`, RustDive and harness `074211ace4e1ede614e9744452c08db173c775f8`). Reproduce with `gh workflow run rustdive-desktop-preflight.yml --ref bench/edge-tabs-pilot -f edge_tabs=true --repo DrGekoz/RustDive`. The [execution and witness records](https://github.com/DrGekoz/RustDive/actions/runs/52931624359/artifacts/18316081635) distinguish the no-input preflight from the full pilot. This pilot is untimed and is not Windows 11 release corpus evidence.
 
-A [read-only tab inventory probe](https://github.com/DrGekoz/RustDive/actions/runs/52928963959) witnessed page 1 in the hosted Edge window but did not obtain a usable DevTools tab list. It stopped before building RustDive or sending input. It did not retest tab retention.
+| Stage | RustDive native action | Independent browser observation |
+| --- | --- | --- |
+| Starting tab | None | Page 1 URL, visible heading and focused link |
+| Open second tab | Enter | Page 2 URL and visible heading |
+| Return to original tab | Ctrl+Shift+Tab | Page 1 URL and visible heading |
+| Return to second tab | Ctrl+Tab | Page 2 URL and visible heading |
+
+Each action was verified by RustDive and separately checked in the same owned Edge window with a fresh browser receipt. Each private loopback page was loaded once; both tabs were revisited, and the runner confirmed cleanup of the disposable browser tree. The successful run did not use a DevTools port. Browser-side observations are not proof of OS-wide network isolation.
+
+The [first loopback attempt](https://github.com/DrGekoz/RustDive/actions/runs/52926111039) and [first fresh-challenge retry](https://github.com/DrGekoz/RustDive/actions/runs/52927193199) stopped after Enter with both pages served but without an independent second-tab witness. The [read-only inventory probe](https://github.com/DrGekoz/RustDive/actions/runs/52928963959) did not obtain a DevTools tab list and stopped before build or input. A [passive diagnostic after the next refusal](https://github.com/DrGekoz/RustDive/actions/runs/52930588315) saw page 2's visible heading with page 1 loaded but hidden. The old harness rejected the expected page 2 marker because of its trailing title decoration. The successful run recognized the nonce marker without requiring a particular decoration and still compared the full caption across the owned-window checks.
 
 ## Native miss to CUA: separate fixture measurement
 
@@ -78,7 +87,7 @@ The [normal Edge startup check](https://github.com/DrGekoz/RustDive/actions/runs
 
 ## Windows package preview
 
-The [Windows x64 package candidate](https://github.com/DrGekoz/RustDive/commit/6e4df99a918aae20b3f5ed14ce52161829dfbf7c) passed all 43 local CLI integration tests with `cargo test --locked --features parakeet --test cli_suite -- --test-threads=1`. The [first hosted build](https://github.com/DrGekoz/RustDive/actions/runs/52925678081) compiled but exceeded the 25 MiB limit and emitted no ZIP. The [verified unsigned preview run](https://github.com/DrGekoz/RustDive/actions/runs/52927545505) succeeded at `9a525644ff30f1bb7229348e1c26bbd0f265fcf5` using the preview-only 26 MiB allowance; the signed release cap is unchanged.
+The [Windows x64 package candidate](https://github.com/DrGekoz/RustDive/commit/6e4df99a918aae20b3f5ed14ce52161829dfbf7c) passed all 43 local CLI integration tests with `cargo test --locked --features parakeet --test cli_suite -- --test-threads=1`. The [first hosted build](https://github.com/DrGekoz/RustDive/actions/runs/52925678081) compiled but exceeded the 25 MiB limit and emitted no ZIP. The [verified unsigned preview run](https://github.com/DrGekoz/RustDive/actions/runs/52927545505) succeeded at `9a525644ff30f1bb7229348e1c26bbd0f265fcf5` using the preview-only 26 MiB allowance; the signed release cap is unchanged. A local rerun of the same CLI suite from that exact preview source also passed 43/43.
 
 Download [rustdive-windows-x64-preview from GitHub Actions](https://github.com/DrGekoz/RustDive/actions/runs/52927545505/artifacts/18314947608) while signed in. Inside the Actions download, unpack `rustdive-x86_64-pc-windows-msvc.zip`. `RustDive.exe --version` returns `rustdive 0.5.2`. This is an unsigned preview, with no signed installer or GitHub Release. To rebuild on the same fork, run `gh workflow run release.yml --ref build/fork-preview-packaging -f windows_preview=true --repo DrGekoz/RustDive`.
 
