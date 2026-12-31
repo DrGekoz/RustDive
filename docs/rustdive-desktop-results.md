@@ -93,6 +93,19 @@ The [foreground-switch extension](https://github.com/DrGekoz/RustDive/actions/ru
 
 An offline CPU-only Kev-0.8B probe on the local Windows 11 machine, at model revision `bf75a6a8848ea6960ff2ed108d9ed44c2941174f`, also passed three bounded choices using the adapter's existing probability and margin thresholds (466.34, 1,206.32, and 1,338.64 ms request-to-reply, no desktop input). The hosted owner checks used a deterministic chooser, so this is separate selector evidence, not a live-model owner-path result.
 
+## Native WASAPI capture to local Parakeet
+
+On Windows 11 x64 build 22621, the [opt-in integration test](https://github.com/DrGekoz/RustDive/blob/61fad6607e45dc54ed543aacb23cc1f1094a45e4/tools/README.md) streamed a 2,475 ms Windows SAPI-generated phrase through 48 kHz exclusive VB-Audio Cable playback, the native RustDive WASAPI capture backend, and Parakeet Unified EN 0.6B Q8 on the CPU. The endpoint was not a default for any Windows audio role. The controller established 20 quiet 16 kHz packets, saw just the test process's capture session at the release check, and found the cable idle again after shutdown. No physical microphone, app command, or desktop input was used.
+
+The speech test required an interim with the first two words and a later exact normalized final followed by the speech-end event. It passed an untimed acceptance run, followed by three timed runs with the same synthetic sentence. The matched silence run failed the speech check as expected, after processing six seconds of real capture packets; no final transcript was emitted. Running the Rust integration test without controller admission refused before opening capture; normal test runs skip it. An earlier controller attempt was refused before capture because PortAudio and the Core Audio checks initialized incompatible COM apartments on one thread. The working controller runs the endpoint checks in a separate MTA.
+
+| Signal observed in native capture to event | Timed runs | Median | Observed range |
+| --- | ---: | ---: | ---: |
+| Two-word interim | 3/3 | 880 ms | 871–962 ms |
+| Exact final | 3/3 | 2,923 ms | 2,902–2,955 ms |
+
+Times start when the integration test consumes the first native packet with a qualifying signal peak. They include real-time speech input, CPU inference and any relevant silence handling, not playback setup, physical microphone latency, owner planning or action. The [raw results](evidence/rustdive-wasapi-61fad66.json) include the exact test binary, model and fixture SHA-256 values. This is one repeated phrase on a development build; wake and companion voice gates, physical microphone and takeover, word-two owner/overlay behavior, and all 100 real app tasks remain outside this check.
+
 ## Windows 11 host availability
 
 The [Windows 11 ARM64 preflight](https://github.com/DrGekoz/RustDive/actions/runs/52918002790) identified Windows 11 Enterprise build 26200, a readable input desktop and a matching console session. Its owned fixture did not get foreground. The test stopped without capturing frames or sending input. This result is host availability only; it does not contradict the successful Windows Server 2022 pilots or establish Windows 11 release acceptance.
