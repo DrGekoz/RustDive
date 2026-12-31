@@ -1,0 +1,308 @@
+{
+  "schema": "rustdive.owner-fixture.v1",
+  "chooser": "deterministic-loopback",
+  "real_app_benchmark": false,
+  "acceptance": [
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ordinal": 1,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ordinal": 2,
+      "status": "passed"
+    }
+  ],
+  "timed": [
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 301.0285,
+      "independent_effect_ms": 135.4141,
+      "ordinal": 1,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 282.8684,
+      "independent_effect_ms": 137.5313,
+      "ordinal": 2,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 302.1367,
+      "independent_effect_ms": 137.2141,
+      "ordinal": 3,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 267.7968,
+      "independent_effect_ms": 135.4984,
+      "ordinal": 4,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 265.129,
+      "independent_effect_ms": 134.8743,
+      "ordinal": 5,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 270.917,
+      "independent_effect_ms": 136.3358,
+      "ordinal": 6,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 298.941,
+      "independent_effect_ms": 135.9497,
+      "ordinal": 7,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 282.5326,
+      "independent_effect_ms": 135.3013,
+      "ordinal": 8,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 286.4856,
+      "independent_effect_ms": 136.2703,
+      "ordinal": 9,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 283.9341,
+      "independent_effect_ms": 136.3375,
+      "ordinal": 10,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 274.3104,
+      "independent_effect_ms": 134.3966,
+      "ordinal": 11,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 288.9831,
+      "independent_effect_ms": 138.0089,
+      "ordinal": 12,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 270.6479,
+      "independent_effect_ms": 136.5817,
+      "ordinal": 13,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 279.2665,
+      "independent_effect_ms": 133.8493,
+      "ordinal": 14,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 282.47,
+      "independent_effect_ms": 135.3468,
+      "ordinal": 15,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 291.2602,
+      "independent_effect_ms": 146.2111,
+      "ordinal": 16,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 278.9964,
+      "independent_effect_ms": 133.0149,
+      "ordinal": 17,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 265.6376,
+      "independent_effect_ms": 133.4515,
+      "ordinal": 18,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom out",
+      "control_id": 1002,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 280.818,
+      "independent_effect_ms": 134.6172,
+      "ordinal": 19,
+      "status": "passed"
+    },
+    {
+      "case": "native-miss-to-cua-driver-invoke",
+      "goal": "zoom in",
+      "control_id": 1001,
+      "effect": "one WM_COMMAND from exact fixture control",
+      "chooser": "loopback protocol fixture",
+      "ms": 270.6414,
+      "independent_effect_ms": 135.7651,
+      "ordinal": 20,
+      "status": "passed"
+    }
+  ],
+  "acceptance_complete": true,
+  "planned_timed": 20,
+  "method": "nearest-rank",
+  "timed_complete": true,
+  "environment": {
+    "windows_build": 20348,
+    "runner_label": "windows-2022",
+    "architecture": "x64",
+    "head": "9a525644ff30f1bb7229348e1c26bbd0f265fcf5",
+    "harness_head": "245d159fd3517a106a694da8d032c80602fb1d69",
+    "exe_sha256": "2259e0b7f04a8c8d111cf8589b59abc5441ec1c655d1af619452e224fe65f925",
+    "driver_sha256": "f02a231cff8fbf4a5fdb95b9eded8c281858e80820871c179d77d1e54c6396d8",
+    "profile": "unsigned optimized Parakeet preview",
+    "driver_version": "cua-driver 0.84.0",
+    "preview_run": 52927545505,
+    "preview_archive_sha256": "c2428a8e0d1a8e28abb782324c945f7e7ba020cdaff317a97e47b950bfb53deb"
+  },
+  "statistics": {
+    "overall": {
+      "independent_effect_ms": {
+        "n": 20,
+        "p50": 135.4984,
+        "p95": 138.0089,
+        "max": 146.2111
+      },
+      "rpc_reply_ms": {
+        "n": 20,
+        "p50": 280.818,
+        "p95": 301.0285,
+        "max": 302.1367
+      }
+    },
+    "zoom in": {
+      "independent_effect_ms": {
+        "n": 10,
+        "p50": 135.4984,
+        "p95": 146.2111,
+        "max": 146.2111
+      },
+      "rpc_reply_ms": {
+        "n": 10,
+        "p50": 278.9964,
+        "p95": 301.0285,
+        "max": 301.0285
+      }
+    },
+    "zoom out": {
+      "independent_effect_ms": {
+        "n": 10,
+        "p50": 135.3468,
+        "p95": 137.5313,
+        "max": 137.5313
+      },
+      "rpc_reply_ms": {
+        "n": 10,
+        "p50": 280.818,
+        "p95": 302.1367,
+        "max": 302.1367
+      }
+    }
+  }
+}

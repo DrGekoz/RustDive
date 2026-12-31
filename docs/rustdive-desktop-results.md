@@ -51,6 +51,19 @@ Each trial created a fresh RustDive process and used the real pinned CUA Driver 
 
 A [fresh repeat on Windows Server 2022 x64](https://github.com/DrGekoz/RustDive/actions/runs/52921541098) at `967b13e8745209aa0b38a778ea4a942a5a6ac6c2` passed the benchmark step: 2/2 untimed checks and 20/20 timed trials, 10 per button. The production Rust sources were unchanged for this benchmark. The [repeat's raw JSON](evidence/rustdive-owner-fixture-52921541098.json) gives an independent click p50 of 148.70 ms, p95 of 154.52 ms and max of 158.27 ms; MCP reply p50 was 351.06 ms, p95 369.02 ms and max 370.61 ms. A separate safety step on that run reached the abstaining decision peer and saw no dispatch or window command, but could not identify the exact refusal branch from the legacy MCP reply. It remained inconclusive and did not exercise the changed-control case. Its failure does not invalidate the independent benchmark samples.
 
+## Packaged Windows preview fallback benchmark
+
+The [isolated Windows Server 2022 x64 run](https://github.com/DrGekoz/RustDive/actions/runs/52930247080) downloaded the exact [Windows preview](#windows-package-preview) instead of rebuilding a development executable. The runner verified the archive and executable SHA-256 before running either fixture. RustDive source `9a525644ff30f1bb7229348e1c26bbd0f265fcf5`, harness `245d159fd3517a106a694da8d032c80602fb1d69`, pinned CUA Driver 0.84.0, and a deterministic loopback chooser. Run `RustDive desktop host preflight` on `bench/edge-tabs-pilot` with `owner_preview_bench=true` while the pinned build artifact is available.
+
+Both controls passed their untimed acceptance. All 20 timed trials passed, 10 per control, with exactly one independent `WM_COMMAND` per trial. The intervals start at the action request; the initial observation, fixture and RustDive startup, and duplicate-watch interval are outside them. Statistics use nearest rank and were recomputed from the [downloaded raw JSON](evidence/rustdive-owner-fixture-52930247080.json).
+
+| Measure | Samples | p50 (ms) | p95 (ms) | Max (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Action request to exact Win32 click receipt | 20 | 135.50 | 138.01 | 146.21 |
+| Action request to MCP reply | 20 | 280.82 | 301.03 | 302.14 |
+
+This was a fixture benchmark of the packaged binary, not a controlled comparison of the build profiles, an end-to-end run with live Kev, or a run of the 100 real application cases.
+
 ## Native owner fallback: refusals
 
 [Passed on the same Windows Server 2022 x64 runner image](https://github.com/DrGekoz/RustDive/actions/runs/52922688318) at `b9211e512e4bf38ec281b7e9b00e99635e26ff6e` with the real CUA Driver 0.84.0. The positive control delivered one `WM_COMMAND` to the exact control (151.762 ms to effect, 296.3507 ms to MCP reply). In the independent [two-case negative result](evidence/rustdive-owner-safety-52922688318.json), the bounded chooser explicitly abstained in one case. In the other, the fixture disabled and renamed the original button after its initial observation, and the chooser still returned its original ID. RustDive logged the matching no-selection or stale-observation guard, reported a refusal, and produced neither a successful dispatch receipt nor a `WM_COMMAND` in the post-reply witness window. These owned fixture tests do not cover physical takeover, app switching, or the 100-task release benchmark.
