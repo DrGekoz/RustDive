@@ -8,5 +8,6 @@
 - Added a text-only draft-preview command with explicit remote approval, without typing or submitting anything.
 - Added opt-in local Parakeet streaming and a read-only two-word preparation hook.
 - Added Windows smoke witnesses and an acceptance contract. See the README for verified results and outstanding release gates.
+- Added a 12-case local-model draft benchmark with independent acceptance and timed reruns. The report retains unsuccessful cases and distinguishes model output from transport failures.
 
 For releases before the fork, see [DeskDive upstream](https://github.com/lymvista/DeskDive/releases).

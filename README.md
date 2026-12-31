@@ -77,9 +77,12 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |
 | Draft CLI, 20 repeated requests, deterministic localhost responder | 20/20 returned the expected preview and `submitted: false`; 44.60 ms p50, 47.18 ms p95 (nearest rank), 1,769.23 ms max |
 | Draft CLI, live Qwen2.5-Coder-7B-Instruct Q4_K_M via local llama.cpp | 2/3 exact-diagnostic checks passed (998.37 and 1,563.89 ms). The cold JSON case took 7,183.63 ms and paraphrased the error instead of naming `JSONDecodeError`. All three returned previews without submitting. |
+| Draft CLI, same local model, 12 distinct Python diagnostics | 11/12 accepted; all 11 passing cases passed a second timed run (299.97 ms median, 414.90 ms p95 and max, nearest rank). All 23 previews reported `submitted: false`. The JSON case omitted `JSONDecodeError`; no request timed out. |
 | CUA Driver v0.84, one background Win32 fixture button | 323.01 ms from observation through post-dispatch re-observation; test chooser, independently witnessed exactly one `WM_COMMAND` |
 | Parakeet Unified EN 0.6B Q8 CPU, one 2,475 ms WAV | Correct transcript; first two recognized words after 1,040 ms of fed audio and 1,054.34 ms of decode time; full decode 4,219.62 ms, excluding 492.44 ms model load |
 | Windows Graphics Capture, four opt-in platform checks | 3/4 passed. The sequential fresh-frame check timed out waiting for a new WGC frame. |
+
+An alternate prompt told the model exactly where to find the identifier in the diagnostic. It preserved the JSON identifier, but accepted only 10/12 and passed 9/10 timed reruns: it omitted the requested action for `TypeError`, `SyntaxError`, and one rerun of the required `--count` flag. The baseline harness and criteria are unchanged. These are draft-only diagnostics, not terminal collection or insertion tests.
 
 The CUA smoke proves the real driver/adapter boundary, not owner routing or model reasoning. The Parakeet smoke feeds a WAV, not a live microphone; this CPU decode took longer than the clip. The integrated owner smoke refused to send input when Windows did not grant foreground ownership of its disposable test window.
 
