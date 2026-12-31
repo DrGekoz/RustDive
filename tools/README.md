@@ -45,6 +45,22 @@ Append `--context-source stdin` and use a new report path to exercise the explic
 
 Each draft is asked to preserve a diagnostic and an explicitly requested action verbatim. Accepted cases are re-run once for timing; the report keeps failed cases and raw timings, including the slowest passing rerun. Timing is from immediately before starting the CLI process until it returns; model startup and diagnostic generation are separate. `submitted: false` is CLI evidence, not an independent observation of a terminal. This benchmark does not read the live terminal or type into it.
 
+### Actual Pi CLI output to RustDive draft
+
+Use Python 3.11+ with `psutil`, an existing Pi CLI and Node runtime, a trusted Windows llama.cpp server and local GGUF, and a RustDive executable with `draft --for-staging`. The Windows runner creates a temporary Pi profile, launches its own offline loopback model server, and stops only the process it started. It does not use the default Pi profile, an existing model port or desktop input. Paths below are examples; set them to the exact executables and weights you intend to test.
+
+```powershell
+py -3.11 -I -B tools/rustdive_pi_draft_bench.py --exe C:/rustdive/RustDive.exe --node C:/node/node.exe --pi-cli C:/pi/dist/cli.js --llama-server C:/llama/llama-server.exe --gguf C:/models/gemma-4-E4B-it-Q4_K_M.gguf --scratch C:/scratch --report C:/scratch/pi-draft-results.json --device CUDA0 --instruction-style copy-slots
+```
+
+The same 12 synthetic Python diagnostics drive real Pi CLI subprocesses. The witness checks that Pi actually requested model inference and that the exact stdout bytes (as UTF-8 text) and instruction reached RustDive's composer. No reference identifier is inserted into the drafting instruction, and no model output is rewritten. The report retains each refusal and diagnostic/action check; a matched set of timed reruns begins only after all 12 pass acceptance. The `baseline`, `copy-slots`, and `literal-diagnostic` styles use the same grader. Leave `--device` unset for CPU. Pi and the owned server use an 8,192-token context; a verified cap avoids isolated Pi 1.11.0's 4,096-token reservation collapsing the output to one token.
+
+The agent time includes starting Pi and the witnessed completion, which buffers the SSE response locally. The draft time includes starting RustDive and waiting for the witnessed model response. The chain interval covers both subprocesses and the handoff. None includes starting the model server, harvesting live terminal text, writing into a terminal or sending Enter. Reports contain public fixture identifiers, timing, and hashes but no raw model, terminal or request text. The witness regression tests are separate:
+
+```powershell
+py -3.11 -I -B -m unittest discover -s tools -p test_rustdive_pi_draft_bench.py
+```
+
 The local Parakeet fixture accepts a real 16 kHz mono PCM16 WAV. Specify its expected transcript to require validation of both the final and a two-word interim. Model loading and decoding are measured separately.
 
 ```powershell
