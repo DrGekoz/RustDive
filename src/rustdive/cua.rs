@@ -36,35 +36,42 @@ struct Mcp {
     next_id: u64,
 }
 
+fn driver_command(path: &Path) -> Command {
+    let mut process = Command::new(path);
+    process
+        .args(["mcp", "--legacy-mcp", "--direct", "--text-only"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .env_clear()
+        // CUA Driver enables telemetry unless opted out. env_clear alone would
+        // also discard an opt-out supplied by the parent process.
+        .env("DO_NOT_TRACK", "1");
+    // Do not inherit provider keys, proxy settings or unrelated app state.
+    for name in [
+        "SystemRoot",
+        "WINDIR",
+        "PATH",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            process.env(name, value);
+        }
+    }
+    process
+}
+
 impl Mcp {
     async fn start(path: &Path) -> Result<Self, CuaError> {
         if !path.is_absolute() || !path.is_file() {
             return Err(CuaError::Config);
         }
-        let mut process = Command::new(path);
-        process
-            .args(["mcp", "--legacy-mcp", "--direct", "--text-only"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .env_clear();
-        // Do not inherit provider keys, proxy settings or unrelated app state.
-        for name in [
-            "SystemRoot",
-            "WINDIR",
-            "PATH",
-            "TEMP",
-            "TMP",
-            "USERPROFILE",
-            "LOCALAPPDATA",
-            "APPDATA",
-        ] {
-            if let Some(value) = std::env::var_os(name) {
-                process.env(name, value);
-            }
-        }
-        let mut child = process.spawn().map_err(|_| CuaError::Driver)?;
+        let mut child = driver_command(path).spawn().map_err(|_| CuaError::Driver)?;
         let mut client = Self {
             input: child.stdin.take().ok_or(CuaError::Driver)?,
             output: BufReader::new(child.stdout.take().ok_or(CuaError::Driver)?),
@@ -654,6 +661,24 @@ mod windows_smoke;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn driver_is_text_only_and_explicitly_disables_telemetry() {
+        let process = driver_command(Path::new("cua-driver.exe"));
+        let command = process.as_std();
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["mcp", "--legacy-mcp", "--direct", "--text-only"]
+        );
+        let environment: BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("DO_NOT_TRACK")),
+            Some(&Some(std::ffi::OsStr::new("1")))
+        );
+        assert!(!environment.contains_key(std::ffi::OsStr::new("OPENAI_API_KEY")));
+        assert!(!environment.contains_key(std::ffi::OsStr::new("HTTPS_PROXY")));
+    }
+
     fn state() -> Value {
         json!({"pid":7,"window_id":11,"snapshot_id":"s00000001","ui_tree_revision":2,
         "returned_element_count":2,"elements_complete":true,"truncated":false,
