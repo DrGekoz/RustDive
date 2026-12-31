@@ -11,6 +11,7 @@
 - Added a 12-case local-model draft benchmark with independent acceptance and timed reruns. The report retains unsuccessful cases and distinguishes model output from transport failures.
 - Added a live Kev/Win32 adapter witness and published separate acceptance and repeated delivery timings. Native owner routing remains a separate acceptance gate.
 - Added explicit UTF-8 stdin for draft context, with the same 48 KiB size limit as files. The draft still cannot type or submit, and invalid input cannot reach the provider.
+- Added `draft --for-staging --json`: opt-in validation preserves one literal printable ASCII line and refuses line breaks or control characters. It does not bind a terminal pane or authorize input.
 - Added an opt-in Win32 hardware check that verifies two independently painted frames through one capture session bound to an owned window. It does not enable continuous capture in the product.
 - Added an explicit-pipe mode to the draft benchmark and published the independently checked pass counts and missing diagnostic identifiers.
 - Defined the 100 real-application acceptance cases and added an evidence gate that refuses timed results until every case is accepted. Added a Windows input-desktop capability check; it is not a task run.
