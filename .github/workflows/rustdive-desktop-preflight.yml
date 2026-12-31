@@ -43,19 +43,30 @@ name: RustDive desktop host preflight
         type: boolean
         required: true
         default: false
+      owner_preview_bench:
+        description: "Accept and time the same two owned Win32 controls using the pinned unsigned 0.5.2 preview"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows-host:
-    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety || inputs.edge_tabs }}
+    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety || inputs.edge_tabs || inputs.owner_preview_bench }}
     runs-on: windows-2022
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     defaults:
       run:
         shell: cmd
     steps:
+      - name: Refuse a dispatch that asks both benchmarks to write the same report
+        if: inputs.owner_bench && inputs.owner_preview_bench
+        run: exit /b 2
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
         with:
           persist-credentials: false
@@ -91,7 +102,7 @@ jobs:
           if errorlevel 1 exit /b 1
           cargo +1.100.1 build --locked --bin deskdive
       - name: Verify and unpack the pinned upstream CUA Driver
-        if: inputs.owner_smoke || inputs.owner_bench || inputs.owner_safety
+        if: inputs.owner_smoke || inputs.owner_bench || inputs.owner_safety || inputs.owner_preview_bench
         shell: pwsh
         env:
           DO_NOT_TRACK: '1'
@@ -122,6 +133,43 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustdive-owner-fixture-bench
+          path: ${{ runner.temp }}/rustdive-owner-fixture-bench.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Download the pinned unsigned preview from its source build run
+        if: inputs.owner_preview_bench
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rustdive-windows-x64-preview
+          repository: DrGekoz/RustDive
+          run-id: 52927545505
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rustdive-pinned-preview
+      - name: Verify the downloaded archive and executable without desktop input
+        if: inputs.owner_preview_bench
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'rustdive-pinned-preview'
+          $archive = Join-Path $root 'rustdive-x86_64-pc-windows-msvc.zip'
+          $meta = Get-Content -LiteralPath (Join-Path $root 'rustdive-package-verification.json') -Raw | ConvertFrom-Json
+          $zipDigest = 'c2428a8e0d1a8e28abb782324c945f7e7ba020cdaff317a97e47b950bfb53deb'
+          $exeDigest = '2259e0b7f04a8c8d111cf8589b59abc5441ec1c655d1af619452e224fe65f925'
+          if ($meta.source -cne '9a525644ff30f1bb7229348e1c26bbd0f265fcf5' -or $meta.signed -ne $false -or $meta.windows_arch -cne 'x64' -or $meta.version -cne 'rustdive 0.5.2' -or $meta.archive_sha256 -cne $zipDigest -or $meta.exe_sha256 -cne $exeDigest -or (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $zipDigest) { throw 'Wrong preview provenance' }
+          $unpacked = Join-Path $root 'unpacked'
+          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+          $exe = Join-Path $unpacked 'RustDive.exe'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $exeDigest) { throw 'Wrong RustDive binary' }
+          $version = & $exe --version
+          if ($LASTEXITCODE -ne 0 -or "$version" -cne 'rustdive 0.5.2') { throw 'Wrong RustDive version' }
+          "RUSTDIVE_PREVIEW_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Accept two native-miss fallback fixtures using the exact optimized preview, then time them
+        if: inputs.owner_preview_bench
+        run: python -I -B tools/rustdive_owner_bench.py --verified-preview --exe "%RUSTDIVE_PREVIEW_EXE%" --cua "%RUSTDIVE_TEST_CUA%" --scratch "%RUNNER_TEMP%"
+      - name: Retain only the optimized-preview fixture benchmark JSON
+        if: ${{ always() && inputs.owner_preview_bench && !inputs.owner_bench }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-optimized-owner-fixture-bench
           path: ${{ runner.temp }}/rustdive-owner-fixture-bench.json
           if-no-files-found: warn
           retention-days: 14

@@ -20,6 +20,12 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 GOALS = ('zoom in', 'zoom out')
+PREVIEW = {
+    'source': '9a525644ff30f1bb7229348e1c26bbd0f265fcf5',
+    'run': 52927545505,
+    'archive_sha256': 'c2428a8e0d1a8e28abb782324c945f7e7ba020cdaff317a97e47b950bfb53deb',
+    'exe_sha256': '2259e0b7f04a8c8d111cf8589b59abc5441ec1c655d1af619452e224fe65f925',
+}
 
 
 def summarize(rows):
@@ -57,10 +63,14 @@ def run(args, report):
             and preflight['process_session'] == preflight['console_session']
             and preflight['thread_matches_input_desktop_name'] and preflight['input_desktop_readable'],
             'expected_hosted_console_desktop_unavailable')
-    require(args.exe.is_absolute() and args.exe.is_file() and args.exe.name == 'deskdive.exe', 'invalid_rustdive_binary')
+    expected_name = 'RustDive.exe' if args.verified_preview else 'deskdive.exe'
+    require(args.exe.is_absolute() and args.exe.is_file() and args.exe.name == expected_name, 'invalid_rustdive_binary')
     require(args.cua.is_absolute() and args.cua.is_file() and args.cua.name == 'cua-driver.exe', 'invalid_cua_binary')
     head = os.environ.get('GITHUB_SHA', '')
     require(re.fullmatch(r'[0-9a-f]{40}', head) is not None, 'missing_exact_source_head')
+    binary_sha = digest(args.exe)
+    if args.verified_preview:
+        require(binary_sha == PREVIEW['exe_sha256'], 'wrong_verified_preview_binary')
     smoke = runpy.run_path(str(HERE / 'rustdive_windows_smoke.py'))
     # os.environ is case-insensitive on Windows; a plain copied dict is not.
     env = {k.upper(): v for k, v in os.environ.items() if k.upper() in {'SYSTEMROOT', 'WINDIR', 'PATH'}}
@@ -71,12 +81,16 @@ def run(args, report):
         rows = csv.reader(result.decode('ascii', 'replace').splitlines())
         require(not any(row and row[0].lower() == name for row in rows), 'preexisting_rustdive_or_driver')
     report['environment'] = {'windows_build': preflight['windows_build'], 'runner_label': 'windows-2022',
-                             'architecture': 'x64', 'head': head, 'exe_sha256': digest(args.exe),
-                             'driver_sha256': digest(args.cua), 'profile': 'dev, debug symbols disabled',
+                             'architecture': 'x64', 'head': PREVIEW['source'] if args.verified_preview else head,
+                             'harness_head': head, 'exe_sha256': binary_sha,
+                             'driver_sha256': digest(args.cua),
+                             'profile': 'unsigned optimized Parakeet preview' if args.verified_preview else 'dev, debug symbols disabled',
                              'driver_version': subprocess.check_output([str(args.cua), '--version'],
                                 env=env | {'DO_NOT_TRACK': '1'}, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW,
                                 text=True, encoding='ascii').strip()}
     require(report['environment']['driver_version'] == 'cua-driver 0.84.0', 'wrong_driver_version')
+    if args.verified_preview:
+        report['environment'].update(preview_run=PREVIEW['run'], preview_archive_sha256=PREVIEW['archive_sha256'])
 
     def trial(index, goal, measure):
         try:
@@ -123,6 +137,7 @@ def main():
     p.add_argument('--cua', required=True, type=Path)
     p.add_argument('--scratch', required=True, type=Path)
     p.add_argument('--pairs', type=int, default=10, choices=range(1, 21))
+    p.add_argument('--verified-preview', action='store_true', help='Refuse all binaries except the pinned Windows x64 preview')
     args = p.parse_args()
     report = {'schema': 'rustdive.owner-fixture.v1', 'chooser': 'deterministic-loopback',
               'real_app_benchmark': False, 'acceptance': [], 'timed': [], 'acceptance_complete': False,
