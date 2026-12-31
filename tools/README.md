@@ -54,6 +54,24 @@ $env:RUSTDIVE_PARAKEET_EXPECTED = 'Please highlight the Zoom button'
 cargo test --locked --features parakeet --lib parakeet_wav_stream -- --ignored --nocapture
 ```
 
+The opt-in virtual-device integration test goes further than direct WAV decode: it uses the native Windows microphone backend, streamed Parakeet CPU inference and the live speech policy wrapper. It requires an already installed, unused VB-Audio Virtual Cable and `sounddevice` on Python 3.11+. The controller checks all Windows default device roles, waits for Rust to receive quiet data, and rejects any active virtual-cable session other than the owned capture process before exclusive playback. It never opens a physical mic, changes device defaults or saves output PCM or transcripts. Run it on an isolated machine or an idle, non-default test cable. Do not use a cable linked to other apps or physical playback.
+
+Generate the original phrase with local Windows SAPI and `pywin32` (file output only; use a new path in an existing private scratch directory):
+
+```powershell
+py -3 -I -B -c "from pathlib import Path; import win32com.client as w; p=Path(r'C:/scratch/fixed-phrase.wav'); assert not p.exists(); s=w.Dispatch('SAPI.SpVoice'); f=w.Dispatch('SAPI.SpFileStream'); f.Format.Type=18; f.Open(str(p), 3, False); s.AudioOutputStream=f; s.Speak('Please highlight the zoom button.'); f.Close()"
+cargo test --locked --features parakeet --test rustdive_parakeet_wasapi --no-run
+```
+
+Use the exact executable path Cargo printed, not `deskdive.exe`:
+
+```powershell
+$testExe = 'C:/path/from-cargo/rustdive_parakeet_wasapi-<hash>.exe'
+py -3 -I -B tools/rustdive_parakeet_wasapi_smoke.py --exe $testExe --model C:/models/parakeet-unified-en-0.6b-Q8_0.gguf --wav C:/scratch/fixed-phrase.wav --scratch C:/scratch --report C:/scratch/live-parakeet.json
+```
+
+If another installed SAPI voice produced different bytes, review that synthetic phrase and pass its lowercase SHA-256 via `--wav-sha256`. Use a new report path and append `--silence-control` for the matched negative; it must exit nonzero after actual capture with `no qualifying signal in six seconds of released capture`, not at an environment check. The interval runs from the first qualifying native capture packet to the recognized words, includes CPU inference and VAD, and is not device-power-on, owner-action or actual physical microphone latency.
+
 On an interactive Windows x64 desktop with DWM and hardware Windows Graphics Capture, run the exact-window witness alone. It checks two independently painted colours in one in-memory session, without taking focus, sending input or falling back to monitor capture. No frames are saved, and this test does not enable the feature for product callers.
 
 ```powershell
