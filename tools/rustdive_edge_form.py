@@ -121,6 +121,19 @@ def draft_fixture():
     return runpy.run_path(str(HERE / 'rustdive_draft_stdin_smoke.py'))
 
 
+def mcp_failure_kind(error):
+    # Keep the phase, not stderr, window titles, payloads or environment data.
+    reason = str(error)
+    for marker, kind in (('Child closed stdout:', 'child_closed_stdout'),
+                         ('MCP reply timed out', 'rpc_timeout'),
+                         ('initialize RPC error:', 'initialize_rpc_error'),
+                         ('tools/call RPC error:', 'tool_rpc_error'),
+                         ('desktop_observe refused:', 'observe_refused')):
+        if reason.startswith(marker):
+            return kind
+    return 'runtime_error'
+
+
 def decode_title(title, token):
     match = re.fullmatch(re.escape(token) + r'-([DEO])([IBX])([01])([01])-S([0-9]{1,4})R([0-9]{1,4})C([0-9]{1,4})N([0-9]{1,4})K([0-9]{1,4})(.{0,160})', title)
     if not match:
@@ -183,7 +196,11 @@ class Binding:
         # Separate app-side witness (title) and product-side observation. Do not
         # request pixels, accept an unbound observation, or retry a refused action.
         self.assert_exact(title)
-        meta, packet = mcp.tool('desktop_observe', {'include_image': False})
+        self.diagnostics['phase'] = 'observe_' + receipt
+        try:
+            meta, packet = mcp.tool('desktop_observe', {'include_image': False})
+        except RuntimeError as error:
+            raise Refusal('mcp_observe:' + mcp_failure_kind(error)) from None
         require(not any(item.get('type') == 'image' for item in packet.get('content', [])), 'unexpected_image')
         window = (meta.get('semantic') or {}).get('window') or {}
         ident = window.get('id')
@@ -191,10 +208,16 @@ class Binding:
                 and int(ident, 16) == self.hwnd and window.get('process_id') == self.proc.pid,
                 'product_observer_not_bound_to_edge')
         self.assert_exact(title)
-        result, packet = mcp.tool('desktop_act', {'action': action, 'return_observation': False}, allow_refusal=True)
-        state = str(result.get('state', '')).lower()
-        accepted = not packet.get('isError') and state not in ('refused', 'blocked', 'failed', 'error')
-        log.append({'action': receipt, 'owned_observer': True, 'reply_accepted': accepted})
+        self.diagnostics['phase'] = 'dispatch_' + receipt
+        entry = {'action': receipt, 'owned_observer': True, 'reply_accepted': False}
+        log.append(entry)
+        try:
+            result, packet = mcp.tool('desktop_act', {'action': action, 'return_observation': False}, allow_refusal=True)
+        except RuntimeError as error:
+            raise Refusal('mcp_dispatch:' + mcp_failure_kind(error)) from None
+        state = result.get('status')
+        accepted = packet.get('isError') is False and state in ('executed', 'verified', 'applied_unverified')
+        entry.update(reply_accepted=accepted, product_execution=state if accepted else 'refused')
         require(accepted, 'rustdive_action_refused')
 
 
@@ -246,6 +269,7 @@ def run(args, root, execution, observations):
         if args.draft_pilot:
             # Drive the real draft CLI through a text-only fixture. No app
             # action exists until all four contracts pass and focus still agrees.
+            execution['page_diagnostics']['phase'] = 'validate_draft_cli'
             fixture = draft_fixture()
             literal = fixture['smoke'](args.exe, work, staging=True, quiet=True)
             require(literal == fixture['DRAFT'], 'unreviewed_draft')
@@ -260,8 +284,12 @@ def run(args, root, execution, observations):
             literal = 'updated'
         helpers = runpy.run_path(str(HERE / 'rustdive_windows_smoke.py'))
         with ExitStack() as children:
-            client = helpers['Mcp'](children, [str(args.exe), 'mcp', '--headless', '--standalone',
-                                    '--config', str(config), '--log', 'warn'], env)
+            execution['page_diagnostics']['phase'] = 'initialize_mcp'
+            try:
+                client = helpers['Mcp'](children, [str(args.exe), 'mcp', '--headless', '--standalone',
+                                        '--config', str(config), '--log', 'warn'], env)
+            except RuntimeError as error:
+                raise Refusal('mcp_initialize:' + mcp_failure_kind(error)) from None
             log = execution['actions']
             steps = (
                 ({'key': {'chord': ['Ctrl', 'a']}}, 'select_input_text', 'default', 'field', 0, True),
@@ -274,6 +302,7 @@ def run(args, root, execution, observations):
                 )
             for action, operation, value, focus, count, selected in steps:
                 binding.act(client, title, action, operation, log)
+                execution['page_diagnostics']['phase'] = 'verify_' + operation
                 title, state = binding.wait(value, focus, count, selected)
                 observations.append({'stage': operation, **state})
             # Keep sampling briefly to detect a late second reset or submit. Not a benchmark.
