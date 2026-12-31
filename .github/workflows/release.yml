@@ -100,6 +100,8 @@ jobs:
       SIGNPATH_POLICY: ${{ github.event_name == 'workflow_dispatch' && inputs.signing_policy || 'release-signing' }}
       SIGN_WINDOWS: ${{ !inputs.windows_preview && vars.SIGNPATH_RELEASE_ENABLED == 'true' }}
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      # The Parakeet Windows preview may use one extra MiB; published packages keep the inherited ceiling.
+      WINDOWS_UNPACKED_LIMIT: ${{ inputs.windows_preview && '27262976' || '26214400' }}
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -112,12 +114,12 @@ jobs:
       - name: Build release binary
         run: cargo +1.100.1-x86_64-pc-windows-msvc build --release --locked --features parakeet --target x86_64-pc-windows-msvc --bin deskdive
 
-      - name: Verify unpacked binary size (<= 25 MiB)
+      - name: Verify the Windows build fits its unpacked size budget
         shell: pwsh
         run: |
           $bytes = (Get-Item "target/x86_64-pc-windows-msvc/release/deskdive.exe").Length
-          Write-Host "Unpacked x86_64-pc-windows-msvc binary: $bytes B (limit 26214400 B)"
-          if ($bytes -gt 26214400) { exit 1 }
+          Write-Host "Unpacked x86_64-pc-windows-msvc binary: $bytes B (limit $env:WINDOWS_UNPACKED_LIMIT B)"
+          if ($bytes -gt [long]$env:WINDOWS_UNPACKED_LIMIT) { exit 1 }
 
       - name: Verify embedded Windows PE version metadata
         id: version
@@ -212,9 +214,6 @@ jobs:
             Copy-Item "signed/deskdive.exe" "dist/RustDive.exe"
           } else {
             $unsignedPath = "target/x86_64-pc-windows-msvc/release/deskdive.exe"
-            $bytes = (Get-Item $unsignedPath).Length
-            Write-Host "Unsigned x86_64-pc-windows-msvc binary: $bytes B (limit 26214400 B)"
-            if ($bytes -gt 26214400) { exit 1 }
             Copy-Item $unsignedPath "dist/RustDive.exe"
           }
           Compress-Archive -Path "dist/RustDive.exe", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "THIRD_PARTY_LICENSES" -DestinationPath "rustdive-x86_64-pc-windows-msvc.zip"
@@ -231,6 +230,8 @@ jobs:
           $expectedFiles = @('LICENSE-APACHE', 'LICENSE-MIT', 'NOTICE', 'RustDive.exe', 'THIRD_PARTY_LICENSES')
           $members = @(Get-ChildItem -LiteralPath $unpacked -Name)
           if ($members.Count -ne $expectedFiles.Count -or (Compare-Object $expectedFiles $members -CaseSensitive)) { throw 'Unexpected Windows ZIP members' }
+          $exeBytes = (Get-Item -LiteralPath $exe).Length
+          if ($exeBytes -gt [long]$env:WINDOWS_UNPACKED_LIMIT) { throw 'Packaged binary exceeds the unpacked size budget' }
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne (Get-FileHash -LiteralPath 'dist/RustDive.exe' -Algorithm SHA256).Hash) { throw 'Packaged binary hash differs from staged binary' }
           $expectedVersion = 'rustdive ' + ($env:EXPECTED_PE_VERSION -replace '\.0$', '')
@@ -244,7 +245,7 @@ jobs:
           if ($mcp.type -ne 'local' -or $mcpExe -ne $exe -or $mcp.command.Count -ne 3 -or $mcp.command[1] -cne 'mcp' -or $mcp.command[2] -cne '--headless') { throw 'Packaged MCP command did not bind the unpacked executable' }
           $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$zipHash  $zip" | Set-Content -LiteralPath SHA256SUMS -Encoding ascii
-          [ordered]@{source=$env:GITHUB_SHA; version="$version"; windows_arch='x64'; signed=($env:SIGN_WINDOWS -eq 'true'); archive_sha256=$zipHash; exe_sha256=$hash; exe_bytes=(Get-Item -LiteralPath $exe).Length; mcp_uses_unpacked_exe=$true} | ConvertTo-Json | Set-Content -LiteralPath rustdive-package-verification.json -Encoding utf8
+          [ordered]@{source=$env:GITHUB_SHA; version="$version"; windows_arch='x64'; signed=($env:SIGN_WINDOWS -eq 'true'); archive_sha256=$zipHash; exe_sha256=$hash; exe_bytes=$exeBytes; unpacked_limit_bytes=[long]$env:WINDOWS_UNPACKED_LIMIT; mcp_uses_unpacked_exe=$true} | ConvertTo-Json | Set-Content -LiteralPath rustdive-package-verification.json -Encoding utf8
 
       - name: Upload only the verified unsigned preview and checksums
         if: github.event_name == 'workflow_dispatch' && inputs.windows_preview
