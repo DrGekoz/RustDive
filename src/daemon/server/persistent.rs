@@ -231,6 +231,7 @@ impl DaemonServer {
             tokio::select! {
                 biased;
                 _ = &mut stopped => return Ok(()),
+                closed = stream.idle_disconnect(), if window.is_some() => return closed,
                 _ = tokio::time::sleep_until(pacer.due_at(Instant::now()).unwrap()) => {}
             }
             FramePacer::next_capture(std::slice::from_mut(&mut pacer), Instant::now());
@@ -239,6 +240,7 @@ impl DaemonServer {
                 let sample = tokio::select! {
                     biased;
                     _ = &mut stopped => return Ok(()),
+                    closed = stream.idle_disconnect() => return closed,
                     result = async {
                         self.tap_evidence(desktop, bounds, &handoff, Some(&**window)).await?;
                         timeout(Duration::from_secs(1), window.next_frame())
