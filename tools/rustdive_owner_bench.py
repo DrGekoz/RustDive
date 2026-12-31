@@ -62,8 +62,9 @@ def run(args, report):
     head = os.environ.get('GITHUB_SHA', '')
     require(re.fullmatch(r'[0-9a-f]{40}', head) is not None, 'missing_exact_source_head')
     smoke = runpy.run_path(str(HERE / 'rustdive_windows_smoke.py'))
-    env = {k: v for k, v in os.environ.items() if k.upper() in {'SYSTEMROOT', 'WINDIR', 'PATH'}}
-    tasklist = Path(env['SystemRoot']) / 'System32' / 'tasklist.exe'
+    # os.environ is case-insensitive on Windows; a plain copied dict is not.
+    env = {k.upper(): v for k, v in os.environ.items() if k.upper() in {'SYSTEMROOT', 'WINDIR', 'PATH'}}
+    tasklist = Path(env['SYSTEMROOT']) / 'System32' / 'tasklist.exe'
     for name in ('deskdive.exe', 'rustdive.exe', 'cua-driver.exe'):
         result = subprocess.check_output([str(tasklist), '/fi', 'imagename eq ' + name, '/nh', '/fo', 'csv'],
                                          env=env, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW)
