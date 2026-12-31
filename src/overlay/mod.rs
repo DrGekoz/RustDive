@@ -649,6 +649,21 @@ pub trait Overlay: Send + Sync {
     }
     /// Revoke outstanding transport writes as soon as the indicator disappears.
     fn bind_frame_tap(&self, _connection: crate::surface::LocalConnection) {}
+    /// Establish positive HUD exclusion for a foreground-window tap without
+    /// hiding the indicator or capturing pixels to discover the strategy.
+    fn verify_window_frame_tap(&self) -> BoxFuture<'_, Result<(), OverlayError>> {
+        Box::pin(async move {
+            if self.is_visible_surface()
+                && self
+                    .hud_diagnostics()
+                    .is_some_and(crate::surface::tap::keeps_indicator_visible)
+            {
+                Ok(())
+            } else {
+                Err(OverlayError::sharing_unavailable())
+            }
+        })
+    }
     /// Acknowledge Sharing only once a persistent indicator is visible.
     /// Failure or loss of visibility must prevent further tap delivery.
     fn set_frame_tap(&self, state: FrameTapState) -> BoxFuture<'_, Result<(), OverlayError>> {

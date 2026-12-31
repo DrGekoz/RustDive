@@ -335,6 +335,33 @@ fn native_capture_exclusion_keeps_stop_live() {
 }
 
 #[test]
+fn foreground_tap_establishes_native_exclusion_without_a_capture_or_hide() {
+    let mut hud = Hud::new(
+        TestSurfaces {
+            excluded: true,
+            ..Default::default()
+        },
+        Events::default(),
+    );
+    hud.present(scene(PillState::Ready), true).unwrap();
+    assert!(hud.shared.diagnostics.lock().unwrap().is_none());
+    assert!(hud.windows.visible);
+    hud.request(Command::VerifyWindowFrameTap).unwrap();
+    assert!(matches!(
+        *hud.shared.diagnostics.lock().unwrap(),
+        Some((_, CaptureStrategy::Native))
+    ));
+    assert!(hud.windows.visible && hud.captures.is_empty());
+    hud.windows.excluded = false;
+    assert!(hud.request(Command::VerifyWindowFrameTap).is_err());
+    assert!(matches!(
+        *hud.shared.diagnostics.lock().unwrap(),
+        Some((_, CaptureStrategy::Hide))
+    ));
+    assert!(hud.windows.visible && hud.captures.is_empty());
+}
+
+#[test]
 fn stop_survives_a_capture_race_or_a_destroyed_focus_target() {
     for lost_target in [true, false] {
         let mut hud = Hud::new(

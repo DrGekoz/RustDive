@@ -203,6 +203,14 @@ impl DaemonServer {
         let tap = Arc::new(Mutex::new(FrameTap::new(Default::default())));
         let mut stream = TapStream::new(connection.clone(), stream, tap.clone())?;
         let mut window = if self.0.frame_tap.foreground_window {
+            // Monitor capture discovers its strategy while preparing the HUD.
+            // A window tap must establish the same guard without any monitor capture.
+            timeout(
+                crate::subprocess::STATELESS_TIMEOUT,
+                overlay.verify_window_frame_tap(),
+            )
+            .await?
+            .map_err(io::Error::other)?;
             Some(
                 desktop
                     .open_foreground_window_feed()
