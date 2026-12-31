@@ -7,6 +7,7 @@
 - Added a Windows background-click fallback using the CUA Driver and bounded loopback SystemOne choice. Only a current native target miss can enter this route; it does not retry uncertain input.
 - Added a text-only draft-preview command with explicit remote approval, without typing or submitting anything.
 - Added opt-in local Parakeet streaming and a read-only two-word preparation hook.
+- Propagated cancellation from Parakeet's two-word preparation to the Windows capture worker without retiring other capture requests.
 - Added Windows smoke witnesses and an acceptance contract. See the README for verified results and outstanding release gates.
 - Added a 12-case local-model draft benchmark with independent acceptance and timed reruns. The report retains unsuccessful cases and distinguishes model output from transport failures.
 - Added a live Kev/Win32 adapter witness and published separate acceptance and repeated delivery timings. Native owner routing remains a separate acceptance gate.

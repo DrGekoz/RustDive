@@ -471,6 +471,20 @@ pub trait DesktopBackend: Send + Sync {
         self.observe(request)
     }
 
+    /// Speculation must not publish observations or start a read after cancellation.
+    /// Backends that cannot guarantee this must not substitute ordinary observe.
+    fn observe_passive_cancellable(
+        &self,
+        _request: CaptureRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<Observation, DesktopError>> {
+        Box::pin(std::future::ready(Err(if cancel.is_cancelled() {
+            DesktopError::Cancelled
+        } else {
+            DesktopError::Unavailable("Cancellable passive capture unsupported".into())
+        })))
+    }
+
     /// Wait for all native captures, including those whose callers stopped waiting.
     fn wait_passive_captures_idle(&self) -> BoxFuture<'_, ()> {
         Box::pin(std::future::ready(()))

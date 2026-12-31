@@ -1,6 +1,7 @@
 //! Portable decisions at the Win32 observation boundary.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use tokio_util::sync::CancellationToken;
 
 /// WinRT TimeSpan is in 100 ns units. Round the *lower bound* up so even a
 /// fractional tick before the acknowledgement cannot pass the barrier.
@@ -71,10 +72,19 @@ pub(crate) struct Captures {
 }
 
 impl Captures {
+    #[cfg(test)]
     pub(crate) fn begin(&self) -> Read<'_> {
+        self.begin_with_cancel(None)
+    }
+
+    pub(super) fn begin_with_cancel(&self, cancel: Option<CancellationToken>) -> Read<'_> {
         let epoch = self.epoch.load(Ordering::Acquire);
         self.active.fetch_add(1, Ordering::AcqRel);
-        Read { owner: self, epoch }
+        Read {
+            owner: self,
+            epoch,
+            cancel,
+        }
     }
 
     pub(crate) fn retire(&self) {
@@ -89,6 +99,7 @@ impl Captures {
 pub(crate) struct Read<'a> {
     owner: &'a Captures,
     epoch: u64,
+    pub(super) cancel: Option<CancellationToken>,
 }
 
 impl Read<'_> {
@@ -97,7 +108,10 @@ impl Read<'_> {
     }
 
     pub(crate) fn retired(&self) -> bool {
-        self.epoch() != self.owner.epoch.load(Ordering::Acquire)
+        self.cancel
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+            || self.epoch() != self.owner.epoch.load(Ordering::Acquire)
     }
 }
 
