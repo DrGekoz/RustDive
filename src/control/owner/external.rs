@@ -413,17 +413,33 @@ impl Owner {
         scope: ConnectionScope,
     ) -> Result<LocalConnection, ControlError> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        if scope == ConnectionScope::Adapter
-            || (scope == ConnectionScope::FrameTap
-                && (blocked(self.status.state)
-                    || !self.config.frame_tap.enabled
-                    || !self.overlay.is_visible_surface()
-                    || !capture_exclusion(self.desktop.as_ref())
-                    // The first capture can establish the strategy. Sharing requires positive evidence.
-                    || self.overlay.hud_diagnostics().is_some_and(|hud| !keeps_indicator_visible(hud))
-                    || self.active_tap.borrow().is_some()))
-        {
+        if scope == ConnectionScope::Adapter {
             return Err(ControlError::Unavailable);
+        }
+        if scope == ConnectionScope::FrameTap {
+            let refusal = if blocked(self.status.state) {
+                Some("owner_blocked")
+            } else if !self.config.frame_tap.enabled {
+                Some("owner_tap_disabled")
+            } else if !self.overlay.is_visible_surface() {
+                Some("owner_hud_invisible")
+            } else if !capture_exclusion(self.desktop.as_ref()) {
+                Some("owner_capture_exclusion_missing")
+            } else if self
+                .overlay
+                .hud_diagnostics()
+                .is_some_and(|hud| !keeps_indicator_visible(hud))
+            {
+                Some("owner_hud_strategy_not_native")
+            } else if self.active_tap.borrow().is_some() {
+                Some("owner_tap_busy")
+            } else {
+                None
+            };
+            if let Some(stage) = refusal {
+                tracing::debug!(target: "deskdive::frame::rustdive_tap", "rd_tap_gate:{stage}");
+                return Err(ControlError::Unavailable);
+            }
         }
         let registration_id = if scope == ConnectionScope::Controller {
             self.refresh_capabilities();

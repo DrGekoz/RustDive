@@ -42,6 +42,8 @@ TAP_STAGES = frozenset('''
     pin_pid_unavailable pin_lifetime_unavailable pin_class_unavailable pin_not_allowlisted
     pin_affinity_or_iconic pin_dwm_bounds_unavailable pin_geometry_or_focus_changed
     hud_visibility_or_layout hud_native_exclusion_unavailable
+    owner_blocked owner_tap_disabled owner_hud_invisible owner_capture_exclusion_missing
+    owner_hud_strategy_not_native owner_tap_busy
 '''.split())
 
 
