@@ -73,6 +73,16 @@ class TabBindingTests(unittest.TestCase):
 
 
 class TabPageTests(unittest.TestCase):
+    def test_window_caption_does_not_assume_ascii_browser_separator(self):
+        marker = TOKEN + '-PAGE2'
+        parse = PILOT['caption_suffix']
+        self.assertEqual(parse(marker + '\u200e - Microsoft\u200b Edge', marker, TOKEN), '\u200e - Microsoft\u200b Edge')
+        self.assertEqual(parse(marker + ' | Edge', marker, TOKEN), ' | Edge')
+        self.assertIsNone(parse(marker + '0 - Edge', marker, TOKEN))
+        self.assertIsNone(parse('Another title ' + marker, marker, TOKEN))
+        self.assertIsNone(parse(marker + ' - Edge\nExtra', marker, TOKEN))
+        self.assertIsNone(parse(marker + ' - ' + TOKEN, marker, TOKEN))
+
     def test_unknown_caption_is_reported_only_as_a_fixed_category(self):
         classify = PILOT['redacted_caption_kind']
         titles = {1: TOKEN + '-PAGE1', 2: TOKEN + '-PAGE2'}

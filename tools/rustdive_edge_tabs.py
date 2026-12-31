@@ -70,6 +70,17 @@ def tab_inventory(profile, urls, titles):
     return result
 
 
+def caption_suffix(title, marker, token):
+    """Identify a full run-specific marker without guessing Edge's decorations."""
+    if not title.startswith(marker):
+        return None
+    suffix = title[len(marker):]
+    if suffix and (suffix[0].isalnum() or len(suffix) > 160 or token in suffix
+                   or not all(c.isprintable() or c in '\u200b\u200e\u200f' for c in suffix)):
+        return None
+    return suffix
+
+
 def redacted_caption_kind(title, titles, urls):
     """Classify only the owned app caption, never disclose its raw contents."""
     for page, marker in titles.items():
@@ -244,11 +255,12 @@ class LoopbackBinding(Binding):
         self.diagnostics['owned_caption_kind'] = redacted_caption_kind(
             win['title'], self.pages.titles, {n: self.pages.url(n) for n in self.pages.paths})
         for page, marker in self.pages.titles.items():
-            match = re.fullmatch(re.escape(marker) + r'(?P<suffix> - [^\r\n]{1,150})?', win['title'])
-            if not match:
+            suffix = caption_suffix(win['title'], marker, self.token)
+            if suffix is None:
                 continue
-            suffix = match['suffix'] or ''
-            require(self.suffix is None or suffix == self.suffix, 'owned_title_suffix_changed')
+            # Edge's decoration can differ across tabs. For input, Binding.act
+            # still requires the entire unmodified caption both before and
+            # after a semantic identity check and a fresh visible page receipt.
             self.diagnostics['recognized_title_page'] = page
             if self.armed != page:
                 self.pages.arm(page)
