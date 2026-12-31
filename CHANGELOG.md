@@ -10,5 +10,6 @@
 - Added Windows smoke witnesses and an acceptance contract. See the README for verified results and outstanding release gates.
 - Added a 12-case local-model draft benchmark with independent acceptance and timed reruns. The report retains unsuccessful cases and distinguishes model output from transport failures.
 - Added a live Kev/Win32 adapter witness and published separate acceptance and repeated delivery timings. Native owner routing remains a separate acceptance gate.
+- Added explicit UTF-8 stdin for draft context, with the same 48 KiB size limit as files. The draft still cannot type or submit, and invalid input cannot reach the provider.
 
 For releases before the fork, see [DeskDive upstream](https://github.com/lymvista/DeskDive/releases).

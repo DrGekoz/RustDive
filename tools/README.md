@@ -9,6 +9,12 @@ py -3 tools/rustdive_windows_smoke.py --exe "$PWD/target/debug/deskdive.exe" --s
 
 To try the owner/fallback wiring, omit `--draft-only` and pass `--cua` with an absolute path to a vetted CUA Driver. The script refuses a resident owner through `mcp --standalone` and fails before requesting any desktop action unless the native observer and Windows agree on the target fixture's exact window. If Windows denies foreground, this test is not a pass. The protocol fixture never takes an API key.
 
+Run the explicit-input smoke against the built Windows CLI. It checks the file and pipe paths using real command stderr, the size and UTF-8 boundaries, and zero requests on refused input. Its loopback responder is deterministic, not a model.
+
+```powershell
+py -3 tools/rustdive_draft_stdin_smoke.py --exe "$PWD/target/debug/deskdive.exe" --scratch "$env:LOCALAPPDATA/Temp"
+```
+
 The narrow driver witness works without foreground ownership. It creates its own Win32 window and requires an independent `WM_COMMAND` for the exact control after the real driver invokes it. The deterministic chooser is not a model-quality test.
 
 ```powershell

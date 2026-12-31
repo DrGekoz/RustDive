@@ -1631,28 +1631,72 @@ fn start(cli: Cli, mut bootstrap: Bootstrap, stderr: Stderr) -> Result<(), Error
     result
 }
 
+#[cfg(test)]
+mod draft_context_tests {
+    use super::read_draft_context;
+
+    #[test]
+    fn reader_enforces_limit_and_utf8() {
+        let exact = vec![b'x'; 48 * 1024];
+        assert_eq!(
+            read_draft_context(exact.as_slice()).unwrap().len(),
+            exact.len()
+        );
+        let oversized = vec![b'x'; 48 * 1024 + 1];
+        assert!(
+            read_draft_context(oversized.as_slice())
+                .unwrap_err()
+                .to_string()
+                .contains("48 KiB")
+        );
+        let invalid = [0xff];
+        assert!(
+            read_draft_context(invalid.as_slice())
+                .unwrap_err()
+                .to_string()
+                .contains("UTF-8")
+        );
+    }
+}
+
+fn read_draft_context(reader: impl std::io::Read) -> Result<String, Error> {
+    const MAX_BYTES: u64 = 48 * 1024;
+    let mut context = String::new();
+    reader.take(MAX_BYTES + 1).read_to_string(&mut context)?;
+    if context.len() as u64 > MAX_BYTES {
+        return Err("Draft context exceeds 48 KiB".into());
+    }
+    Ok(context)
+}
+
 fn dispatch(cli: Cli, stderr: Stderr, locale: &mut Option<Locale>) -> Result<(), Error> {
     if let Some(Command::Draft {
         provider,
         endpoint,
         model,
         context_file,
+        context_stdin,
         instruction,
         allow_remote,
     }) = cli.command.as_ref()
     {
         use deskdive::rustdive::compose::{DraftRequest, draft};
-        use std::io::Read;
+        use std::io::IsTerminal;
         // No desktop, microphone, planner or native executor is constructed
         // for this command. stdout is a draft, never an action or submission.
-        const MAX_BYTES: u64 = 48 * 1024;
-        let mut context = String::new();
-        std::fs::File::open(context_file)?
-            .take(MAX_BYTES + 1)
-            .read_to_string(&mut context)?;
-        if context.len() as u64 > MAX_BYTES {
-            return Err("Draft context exceeds 48 KiB".into());
-        }
+        let context = match (context_file, context_stdin) {
+            (Some(path), false) => read_draft_context(std::fs::File::open(path)?)?,
+            (None, true) => {
+                let stdin = std::io::stdin();
+                if stdin.is_terminal() {
+                    return Err(
+                        "Draft context stdin must be piped or redirected, not interactive".into(),
+                    );
+                }
+                read_draft_context(stdin.lock())?
+            }
+            _ => return Err("Specify exactly one draft context source".into()),
+        };
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;

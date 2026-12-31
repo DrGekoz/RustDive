@@ -184,11 +184,20 @@ pub enum Command {
         endpoint: Option<String>,
         #[arg(long)]
         model: String,
-        #[arg(long, value_name = "FILE")]
-        context_file: PathBuf,
+        /// Read explicit UTF-8 context from a file.
+        #[arg(
+            long,
+            value_name = "FILE",
+            required_unless_present = "context_stdin",
+            conflicts_with = "context_stdin"
+        )]
+        context_file: Option<PathBuf>,
+        /// Read explicit UTF-8 context from piped or redirected standard input.
+        #[arg(long, required_unless_present = "context_file")]
+        context_stdin: bool,
         #[arg(long)]
         instruction: String,
-        /// Authorize sending only this context file and instruction to the registered HTTPS provider.
+        /// Authorize sending only the explicit context and instruction to the registered HTTPS provider.
         #[arg(long)]
         allow_remote: bool,
     },
@@ -814,3 +823,40 @@ pub use management::{
     dispatch_credentials, dispatch_daemon, dispatch_management, dispatch_provider, ipc_error_exit,
     ipc_management_output, ipc_output, ipc_permission_denied_detail, ipc_permission_denied_error,
 };
+
+#[cfg(test)]
+mod draft_source_tests {
+    use super::Cli;
+    use clap::{Parser, error::ErrorKind};
+
+    #[test]
+    fn draft_requires_exactly_one_context_source() {
+        let base = [
+            "rustdive",
+            "draft",
+            "--model",
+            "test",
+            "--instruction",
+            "reply",
+        ];
+        assert_eq!(
+            Cli::try_parse_from(base).err().unwrap().kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+        assert!(
+            Cli::try_parse_from(base.into_iter().chain(["--context-file", "input.txt"])).is_ok()
+        );
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--context-stdin"])).is_ok());
+        assert_eq!(
+            Cli::try_parse_from(base.into_iter().chain([
+                "--context-file",
+                "input.txt",
+                "--context-stdin"
+            ]))
+            .err()
+            .unwrap()
+            .kind(),
+            ErrorKind::ArgumentConflict
+        );
+    }
+}
