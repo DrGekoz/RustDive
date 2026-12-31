@@ -1758,8 +1758,11 @@ impl Owner {
         // and publishes no pixels/evidence. A final utterance starts fresh.
         tokio::spawn(async move {
             tracing::debug!(target: "rustdive::speech", "word two: starting passive preparation");
+            let _cancel_worker = token.clone().drop_guard();
             let prepare = async {
-                let _ = desktop.observe_passive(request).await;
+                let _ = desktop
+                    .observe_passive_cancellable(request, token.clone())
+                    .await;
             };
             tokio::select! {
                 biased;

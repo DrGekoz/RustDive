@@ -32,7 +32,7 @@ cargo build --locked --features parakeet --bins
 .\target\debug\deskdive.exe run --parakeet-model C:/models/parakeet-unified-en-0.6b-Q8_0.gguf
 ```
 
-The Parakeet route uses local CPU inference. Two recognized words can start one cancellable, read-only preview capture while listening. The partial transcript cannot authorize input. A complete utterance still goes through DeskDive's normal owner and policy. See [Windows setup](docs/windows.md) for inherited OS requirements.
+The Parakeet route uses local CPU inference. On Windows, two recognized words can start one read-only preview capture while listening. Cancellation follows that request into the Win32 capture worker; it skips queued work, discards cancelled frames, and leaves other captures alone. The partial transcript cannot authorize input. A complete utterance still goes through DeskDive's normal owner and policy. See [Windows setup](docs/windows.md) for inherited OS requirements.
 
 ## Control path
 
