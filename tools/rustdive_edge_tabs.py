@@ -129,22 +129,20 @@ class Binding:
         semantic = meta.get('semantic') or {}
         window = semantic.get('window') or {}
         ident = window.get('id')
-        # The current semantic window identity does not contain a title. Require
-        # an unambiguous unprotected root node whose name is the exact full title.
-        # If UIA supplies a different root name, refuse rather than infer it.
-        nodes = semantic.get('nodes')
+        # Semantic scope is HWND/PID, not an accessibility node's display name.
+        # This is a window-bound key command, not a semantic-node action. The
+        # independent full foreground title is checked on both sides of this read.
         require(isinstance(ident, str) and re.fullmatch(r'0x[0-9a-fA-F]+', ident) is not None
-                and int(ident, 16) == self.hwnd and window.get('process_id') == self.proc.pid
-                and semantic.get('truncated') is False and isinstance(nodes, list)
-                and sum(1 for n in nodes if isinstance(n, dict) and n.get('parent') is None
-                        and n.get('protected') is False and n.get('name') == title) == 1,
-                'semantic_window_identity_or_full_title_missing')
+                and int(ident, 16) == self.hwnd and window.get('process_id') == self.proc.pid,
+                'product_observer_not_bound_to_edge')
         self.exact(title)
+        entry = {'action': label, 'owned_observer': True, 'reply_accepted': False}
+        log.append(entry)
         result, packet = client.tool('desktop_act', {'action': {'key': {'chord': chord}},
                                                       'return_observation': False}, allow_refusal=True)
-        state = str(result.get('state', '')).lower()
-        accepted = not packet.get('isError') and state not in ('refused', 'blocked', 'failed', 'error')
-        log.append({'action': label, 'owned_observer': True, 'reply_accepted': accepted})
+        accepted = packet.get('isError') is False and result.get('status') in (
+            'executed', 'verified', 'applied_unverified')
+        entry['reply_accepted'] = accepted
         require(accepted, 'rustdive_action_refused')
 
 
