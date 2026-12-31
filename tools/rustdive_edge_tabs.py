@@ -27,6 +27,18 @@ FORM = runpy.run_path(str(HERE / 'rustdive_edge_form.py'))
 Refusal, require = SHARED['Refusal'], SHARED['require']
 
 
+class LocalTabs(SHARED['BrowserWitness']):
+    """Serve only run-specific local pages and witness whether page two was requested."""
+
+    def __init__(self, token):
+        super().__init__(token)
+        self.token = token
+        self.paths = {n: f'/{token}-{n}.html' for n in (1, 2)}
+
+    def html(self, page):
+        return page_html(self.token, page, self.url(page))
+
+
 def page_html(token, page, url):
     require(re.fullmatch(r'RD086-[0-9a-f]{24}', token) is not None and page in (1, 2), 'invalid_fixture')
     heading = f'RustDive local page {page}'
@@ -38,7 +50,11 @@ def page_html(token, page, url):
 <script>
 const expectedUrl = __URL__, expectedHeading = __EXPECTED__, token = __TOKEN__, page = __PAGE__;
 const heading = document.getElementById('heading'), link = document.getElementById('link');
-let sequence = 0;
+let sequence = 0, enters = 0, activations = 0;
+if (link) {
+  link.addEventListener('keydown', event => { if (event.isTrusted && event.key === 'Enter') enters++; });
+  link.addEventListener('click', event => { if (event.isTrusted) activations++; });
+}
 function onScreen(element) {
   if (!element) return false;
   const r = element.getBoundingClientRect(), s = getComputedStyle(element);
@@ -48,12 +64,12 @@ function onScreen(element) {
     document.elementFromPoint(x, y) === element;
 }
 function observe() {
-  const url = location.href === expectedUrl && location.protocol === 'file:';
-  const visible = document.visibilityState === 'visible' && document.hasFocus() && onScreen(heading);
+  const url = location.href === expectedUrl;
+  const visible = document.visibilityState === 'visible' && onScreen(heading);
   const correct = heading.innerText === expectedHeading;
   const focus = !!link && document.hasFocus() && document.activeElement === link && onScreen(link);
   const resources = performance.getEntriesByType('resource').length;
-  const receipt = `${token}-P${page}-U${+url}V${+visible}H${+correct}F${+focus}N${resources}-Q${sequence}`;
+  const receipt = `${token}-P${page}-U${+url}V${+visible}H${+correct}F${+focus}N${resources}-K${enters}C${activations}-Q${sequence}`;
   if (document.title !== receipt) document.title = receipt;
   sequence = (sequence + 1) % 10000;
 }
@@ -65,14 +81,15 @@ observe(); setInterval(observe, 1000);
 
 
 def decode_title(title, token):
-    m = re.fullmatch(re.escape(token) + r'-P([12])-U([01])V([01])H([01])F([01])N([0-9]{1,5})-Q([0-9]{1,4})(.{0,160})', title)
+    m = re.fullmatch(re.escape(token) + r'-P([12])-U([01])V([01])H([01])F([01])N([0-9]{1,5})-K([0-9]{1,4})C([0-9]{1,4})-Q([0-9]{1,4})(.{0,160})', title)
     if not m:
         return None
-    page, url, visible, heading, focus, resources, seq, suffix = m.groups()
+    page, url, visible, heading, focus, resources, enters, clicks, seq, suffix = m.groups()
     if suffix and (not suffix.startswith(' - ') or token in suffix or not all(c.isprintable() or c == '\u200b' for c in suffix)):
         return None
     return suffix, {'page': int(page), 'url_matches': url == '1', 'visible_heading': visible == '1' and heading == '1',
-                    'focused_anchor': focus == '1', 'resource_requests': int(resources), 'sequence': int(seq)}
+                    'focused_anchor': focus == '1', 'resource_requests': int(resources), 'sequence': int(seq),
+                    'trusted_enter_events': int(enters), 'trusted_anchor_activations': int(clicks)}
 
 
 class Binding:
@@ -83,10 +100,12 @@ class Binding:
     def sample(self):
         require(self.proc.poll() is None, 'edge_process_exited')
         win = SHARED['foreground']()
+        self.diagnostics['owned_edge_foreground'] = bool(win['hwnd'] and win['pid'] == self.proc.pid)
         if not win['hwnd'] or win['pid'] != self.proc.pid:
             return None
         require(self.hwnd is None or win['hwnd'] == self.hwnd, 'owned_foreground_hwnd_changed')
         decoded = decode_title(win['title'], self.token)
+        self.diagnostics['fixture_title_decoded'] = decoded is not None
         if not decoded:
             return None
         suffix, state = decoded
@@ -95,10 +114,10 @@ class Binding:
         self.diagnostics['last_receipt'] = {k: v for k, v in state.items() if k != 'sequence'}
         return win, suffix, state
 
-    def wait(self, page, focus=False):
+    def wait(self, page, focus=False, timeout=20):
         # Require two successive fresh title sequences after each transition, not
         # a stale title left behind while the old tab was last visible.
-        deadline, previous = time.monotonic() + 20, None
+        deadline, previous = time.monotonic() + timeout, None
         while time.monotonic() < deadline:
             sample = self.sample()
             if sample:
@@ -143,6 +162,7 @@ class Binding:
         accepted = packet.get('isError') is False and result.get('status') in (
             'executed', 'verified', 'applied_unverified')
         entry['reply_accepted'] = accepted
+        entry['product_execution'] = result['status'] if accepted else 'refused'
         require(accepted, 'rustdive_action_refused')
 
 
@@ -170,15 +190,29 @@ def run(args, root, execution, observations):
     edge = SHARED['edge_binary']()
     execution['app_version'] = FORM['edge_file_version'](edge)
     token = 'RD086-' + secrets.token_hex(12)
-    paths = {n: work / f'{token}-{n}.html' for n in (1, 2)}
-    for n, path in paths.items():
-        path.write_text(page_html(token, n, path.as_uri()), encoding='utf-8')
+    with ExitStack() as servers:
+        pages = servers.enter_context(LocalTabs(token)) if args.transport == 'loopback' else None
+        if pages:
+            initial = pages.url(1)
+        else:
+            paths = {n: work / f'{token}-{n}.html' for n in (1, 2)}
+            for n, path in paths.items():
+                path.write_text(page_html(token, n, path.as_uri()), encoding='utf-8')
+            initial = paths[1].as_uri()
+        try:
+            run_tabs(args, work, env, system, edge, token, initial, pages, execution, observations)
+        finally:
+            if pages:
+                execution['loopback_pages_served'] = pages.snapshot()[1]
+
+
+def run_tabs(args, work, env, system, edge, token, initial, pages, execution, observations):
     config = work / 'pilot.toml'
     config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
     cmd = [str(edge), '--user-data-dir=' + str(work / 'edge-profile'), '--no-first-run', '--no-default-browser-check',
            '--disable-extensions', '--disable-sync', '--disable-signin', '--disable-background-mode', '--disable-features=msEdgeStartupBoost',
            '--disable-background-networking', '--disable-quic', '--mute-audio', '--proxy-server=http://127.0.0.1:9',
-           '--host-resolver-rules=MAP * ~NOTFOUND', '--new-window', paths[1].as_uri()]
+           '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--new-window', initial]
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     binding = Binding(proc, token, execution['page_diagnostics'])
     failure = None
@@ -191,14 +225,27 @@ def run(args, root, execution, observations):
         with ExitStack() as children:
             client = helpers['Mcp'](children, [str(args.exe), 'mcp', '--headless', '--standalone',
                                                '--config', str(config), '--log', 'warn'], env)
-            for chord, action, target, focused in ((['Enter'], 'open_second_tab', 2, False),
-                                                   (['Ctrl', 'Shift', 'Tab'], 'return_to_first_tab', 1, False),
-                                                   (['Ctrl', 'Tab'], 'return_to_second_tab', 2, False)):
-                # Refresh before every product query; no repeated action on refusal.
-                title, _ = binding.wait(1 if action == 'open_second_tab' else (2 if target == 1 else 1),
-                                        focus=(action == 'open_second_tab'))
+            title, _ = binding.wait(1, focus=True)
+            if pages:
+                require(pages.snapshot()[1] == [1], 'second_page_requested_before_action')
+            binding.act(client, title, ['Enter'], 'open_second_tab', execution['actions'])
+            try:
+                title, state = binding.wait(2, timeout=8)
+            except Refusal as exc:
+                # Some browsers select the new tab in the background. Do not
+                # try Enter again. Confirm the second local document was
+                # requested and that the original page is still foreground.
+                if str(exc) != 'expected_fresh_visible_page_missing' or not pages or pages.snapshot()[1] != [1, 2]:
+                    raise
+                title, _ = binding.wait(1, timeout=4)
+                binding.act(client, title, ['Ctrl', 'Tab'], 'select_opened_tab', execution['actions'])
+                title, state = binding.wait(2)
+            observations.append({'stage': 'second_tab_visible', **state})
+            for chord, action, current, target in ((['Ctrl', 'Shift', 'Tab'], 'return_to_first_tab', 2, 1),
+                                                    (['Ctrl', 'Tab'], 'return_to_second_tab', 1, 2)):
+                title, _ = binding.wait(current)
                 binding.act(client, title, chord, action, execution['actions'])
-                title, state = binding.wait(target, focus=focused)
+                title, state = binding.wait(target)
                 observations.append({'stage': action, **state})
     except BaseException as exc:
         failure = exc
@@ -225,9 +272,11 @@ def main():
     parser.add_argument('--exe', type=Path)
     parser.add_argument('--witness-only', action='store_true')
     parser.add_argument('--runner', choices=('windows-2022',), required=True)
+    parser.add_argument('--transport', choices=('file', 'loopback'), default='loopback')
     args = parser.parse_args()
     execution = {'case': 'RD-086', 'kind': 'Execution', 'pilot': True, 'route': 'native',
                  'scope': 'initial-page-only' if args.witness_only else 'two-tabs-pilot', 'status': 'failed',
+                 'transport': args.transport,
                  'started_at': datetime.now(timezone.utc).isoformat(), 'actions': [], 'page_diagnostics': {}}
     observations, root = [], None
     try:

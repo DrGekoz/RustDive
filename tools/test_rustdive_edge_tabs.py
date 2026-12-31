@@ -4,10 +4,12 @@ import runpy
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
 
 PILOT = runpy.run_path(str(Path(__file__).with_name('rustdive_edge_tabs.py')))
 TOKEN = 'RD086-' + 'a' * 24
-TITLE = TOKEN + '-P1-U1V1H1F1N0-Q3 - Microsoft Edge'
+TITLE = TOKEN + '-P1-U1V1H1F1N0-K0C0-Q3 - Microsoft Edge'
 OWNED = {'hwnd': 291, 'pid': 42, 'title': TITLE}
 
 
@@ -64,6 +66,29 @@ class TabBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(PILOT['Refusal'], 'rustdive_action_refused'):
             self.act()
         self.assertFalse(self.actions[0]['reply_accepted'])
+
+
+class TabPageTests(unittest.TestCase):
+    def test_loopback_replies_only_to_exact_host_and_run_paths(self):
+        http = build_opener(ProxyHandler({}))
+        with PILOT['LocalTabs'](TOKEN) as pages:
+            self.assertTrue(pages.origin.startswith('http://127.0.0.1:'))
+            self.assertEqual(pages.snapshot()[1], [])
+            for req in (pages.origin + '/not-this-run.html', Request(pages.url(2), headers={'Host': 'other.invalid'})):
+                with self.assertRaises(HTTPError) as failure:
+                    http.open(req, timeout=2).close()
+                self.assertEqual(failure.exception.code, 404)
+                failure.exception.close()
+            self.assertEqual(pages.snapshot()[1], [])
+            with http.open(pages.url(1), timeout=2) as response:
+                html = response.read().decode('ascii')
+                self.assertIn('target="_blank" rel="noopener"', html)
+                self.assertIn("connect-src 'none'", html)
+                self.assertIn(TOKEN + '-2.html', html)
+            self.assertEqual(pages.snapshot()[1], [1])
+            with http.open(pages.url(2), timeout=2) as response:
+                self.assertIn(b'RustDive local page 2', response.read())
+            self.assertEqual(pages.snapshot()[1], [1, 2])
 
 
 if __name__ == '__main__':
