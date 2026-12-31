@@ -35,6 +35,12 @@ jobs:
         run: python -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py
       - name: Verify Windows grants foreground to an owned fixture (no input)
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+      - name: Prove the browser witness can observe the initial page (no input)
+        if: inputs.edge_pilot
+        run: |
+          python -I -B -m unittest discover -s tools -p test_rustdive_edge_witness.py
+          if errorlevel 1 exit /b 1
+          python -I -B tools/rustdive_edge_acceptance.py --witness-only --scratch "%RUNNER_TEMP%"
       - name: Build the RustDive Windows CLI from this checkout
         if: inputs.owner_smoke || inputs.edge_pilot
         env:
