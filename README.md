@@ -14,6 +14,8 @@ RustDive is a direct fork of [DeskDive](https://github.com/lymvista/DeskDive) at
 
 ## Build
 
+[Download the verified unsigned Windows x64 preview](docs/rustdive-desktop-results.md#windows-package-preview) or build from source. This is an Actions artifact, not a signed installer or a desktop release.
+
 On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. The Cargo binary target keeps its upstream name for MCP compatibility; its CLI identifies as RustDive.
 
 ```powershell
@@ -76,7 +78,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | --- | --- |
 | Windows Rust suites, Parakeet enabled | Serially launched reruns: 978 library and 12 binary tests passed, 0 failed; 14 opt-ins were skipped by the library suite. One earlier run hit an intermittent BrokenPipe in an inherited subprocess test. |
 | Windows CLI suite, Parakeet enabled | 43/43 passed on the [Windows package candidate](docs/rustdive-desktop-results.md#windows-package-preview). |
-| [Cross-platform source-preview CI](https://github.com/DrGekoz/RustDive/actions/runs/52915757312) | Windows, macOS and Linux passed on PR #1; one macOS test passed on retry. Not a desktop acceptance run. |
+| [Cross-platform source-preview CI](https://github.com/DrGekoz/RustDive/actions/runs/52923348199) | Windows, macOS, Linux and formatting passed at the PR #1 safety-test revision. The macOS job reran after cancellation. Not a desktop acceptance run. |
 | Windows strict Clippy, all targets with Parakeet enabled | Passed with warnings treated as errors |
 | Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |
 | Draft CLI, 20 repeated requests, deterministic localhost responder | 20/20 returned the expected preview and `submitted: false`; 44.60 ms p50, 47.18 ms p95 (nearest rank), 1,769.23 ms max |
