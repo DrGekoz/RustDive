@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
          'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64', 'ImageOS': 'win22'}
 BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
-STAGES = (b'powershell-started', b'assemblies-loaded', b'root-bound', b'tree-walk', b'text-pattern-bound',
+STAGES = (b'witness-started', b'root-bound', b'tree-walk', b'text-pattern-bound',
           b'visible-ranges-read', b'focused-element-read', b'witness-finished')
 
 
@@ -136,6 +136,16 @@ def run(args, report):
             personal = root / key.lower()
             personal.mkdir()
             env[key] = str(personal)
+        framework = Path(env['SYSTEMROOT']) / 'Microsoft.NET/Framework64/v4.0.30319'
+        witness = root / 'terminal-pane-witness.exe'
+        compilation = subprocess.run([str(framework/'csc.exe'), '/nologo', '/warnaserror+', '/target:exe',
+                                      f'/out:{witness}', f'/r:{framework / "WPF/UIAutomationClient.dll"}',
+                                      f'/r:{framework / "WPF/UIAutomationTypes.dll"}',
+                                      str(HERE/'rustdive_terminal_pane_witness.cs')], env=env, cwd=root,
+                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+                                     creationflags=subprocess.CREATE_NO_WINDOW)
+        report['uia_witness_compile_exit'] = compilation.returncode
+        require(compilation.returncode == 0 and witness.is_file(), 'could not compile isolated UI Automation witness')
         startup = time.monotonic()
         p = subprocess.Popen([args.terminal, '-w', 'new', '--size', '100,25', 'new-tab', '--title', 'RUSTDIVE-TAB-'+nonce,
                               '--suppressApplicationTitle', sys.executable, '-I', '-B', str(Path(__file__).resolve()),
@@ -163,12 +173,10 @@ def run(args, report):
             report['owned_foreground_before'] = usr.GetForegroundWindow() == owned[0]
             if not report['owned_foreground_before']:
                 report['reason'] = 'owned Terminal did not gain normal foreground; pane read remains isolated and no input is possible'
-            power = Path(env['SYSTEMROOT'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
             try:
-                query = subprocess.run([str(power), '-NoProfile', '-NonInteractive', '-STA', '-File',
-                                        str(HERE/'rustdive_terminal_pane_witness.ps1'), '-NativeHandle', str(owned[0]),
-                                        '-Owner', str(p.pid), '-Expected', f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic',
-                                        '-Absent', f'RUSTDIVE-ABSENT-{nonce}'], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                query = subprocess.run([str(witness), str(owned[0]), str(p.pid),
+                                        f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic', f'RUSTDIVE-ABSENT-{nonce}'],
+                                       env=env, cwd=root, stdin=subprocess.DEVNULL,
                                        capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
             except subprocess.TimeoutExpired as error:
                 record_uia_stages(report, error.stdout)

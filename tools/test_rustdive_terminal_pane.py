@@ -7,9 +7,9 @@ from rustdive_terminal_pane import admit_observation, qualifies_runner, record_u
 class TerminalPaneTests(unittest.TestCase):
     def test_partial_worker_output_exposes_only_known_stage_names(self):
         report = {}
-        data = b'RD-STAGE:powershell-started\r\nRD-STAGE:private-string\r\nRD-STAGE:root-bound\n'
+        data = b'RD-STAGE:witness-started\r\nRD-STAGE:private-string\r\nRD-STAGE:root-bound\n'
         self.assertEqual(record_uia_stages(report, data), [])
-        self.assertEqual(report, {'uia_stages': ['powershell-started', 'root-bound']})
+        self.assertEqual(report, {'uia_stages': ['witness-started', 'root-bound']})
         self.assertEqual(record_uia_stages(report, None), [])
         self.assertEqual(report, {'uia_stages': []})
 
