@@ -55,6 +55,8 @@ On local Windows 11 x64 build 22621, the Parakeet-enabled debug CLI passed 43 in
 
 These results do not verify capturing output from a running CLI agent, real user confirmation and terminal insertion, or any of the 100 release-corpus tasks. The Windows preview linked below does not include this candidate.
 
+A separate actual-agent probe on Windows 11 launched Pi 1.11.0 in a disposable workspace against local Qwen2.5-Coder-7B-Instruct. Both the CPU and CUDA attempts reached model inference, but Pi exited without printing the required diagnostic. The probe stopped before sending context to RustDive, and confirmed the owned server released its loopback port. That CLI-agent path has no pass or timing result; the earlier scripted stderr and Edge fixtures remain separate evidence.
+
 ## Native miss to CUA: separate fixture measurement
 
 [Passed on the isolated Windows Server 2022 desktop](https://github.com/DrGekoz/RustDive/actions/runs/52912405063) at `257b8b73b153003eebeac9cabe5866b2015052ad`, with CUA Driver 0.84.0 and a deterministic loopback chooser. One Win32 `WM_COMMAND` arrived at the exact fixture control after a native miss. From the action request, the independent control received the click in 206.1285 ms and the MCP reply arrived in 387.8607 ms. This was one fixture sample, not an application task, a latency distribution, or a live Kev run.
