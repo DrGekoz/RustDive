@@ -28,13 +28,18 @@ name: RustDive desktop host preflight
         type: boolean
         required: true
         default: false
+      windows11_edge_form:
+        description: "Probe native Edge foreground on Windows 11 ARM64 and run RD-089 only if it passes"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows-host:
-    if: ${{ !inputs.windows11_preflight || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench }}
+    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench }}
     runs-on: windows-2022
     timeout-minutes: 25
     defaults:
@@ -150,3 +155,39 @@ jobs:
           os.environ.get('RUNNER_ARCH')=='ARM64' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'"
       - name: Verify foreground for the exact owned Windows 11 fixture without input
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+  windows11-arm-edge-form:
+    if: inputs.windows11_edge_form
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
+        with:
+          persist-credentials: false
+      - name: Check normal Edge startup and initial form in the owned foreground window without input
+        run: |
+          python -I -B -m unittest discover -s tools -p test_rustdive_edge_form.py
+          if errorlevel 1 exit /b 1
+          python -I -B tools/rustdive_edge_form.py --runner windows-11-arm --witness-only --scratch "%RUNNER_TEMP%"
+      - name: Build RustDive for Windows ARM64 only after Edge qualification
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          rustup toolchain install 1.100.1-aarch64-pc-windows-msvc --profile minimal
+          if errorlevel 1 exit /b 1
+          cargo +1.100.1-aarch64-pc-windows-msvc build --locked --bin deskdive
+      - name: Run RD-089 in a new owned Edge window, checking foreground again before every input
+        run: python -I -B tools/rustdive_edge_form.py --runner windows-11-arm --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+      - name: Retain Windows 11 Edge form execution and witness JSON only
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-win11-arm-rd089-pilot
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd089-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd089-*/witness.json
+          if-no-files-found: warn
+          retention-days: 14

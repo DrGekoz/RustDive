@@ -1,4 +1,4 @@
-"""Untimed RD-089 acceptance pilot; disposable GitHub Windows Server 2022 only.
+"""Untimed RD-089 acceptance pilot; only on explicitly selected disposable GitHub Windows images.
 
 Use a real Edge window with a fresh profile and a local file. The file reports
 form state through its title; it has no network witness, form navigation, or
@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import platform
 from queue import Empty
 import re
 import runpy
@@ -27,6 +28,25 @@ import time
 HERE = Path(__file__).resolve().parent
 SHARED = runpy.run_path(str(HERE / 'rustdive_edge_acceptance.py'))
 Refusal, require = SHARED['Refusal'], SHARED['require']
+
+
+def qualify_runner(label, env, version, machine):
+    """Require the selected runner image as well as the observed OS and architecture."""
+    require(all(env.get(key) == value for key, value in {
+        'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+        'RUNNER_OS': 'Windows',
+    }.items()), 'disposable_github_hosted_windows_required')
+    arch = machine.upper()
+    if label == 'windows-11-arm':
+        admitted = (env.get('ImageOS') == 'win11-vs2026-arm64' and env.get('RUNNER_ARCH') == arch == 'ARM64'
+                    and version.product_type == 1 and version.build >= 22000)
+    else:
+        admitted = (label == 'windows-2022' and env.get('ImageOS') == 'win22'
+                    and env.get('RUNNER_ARCH') == 'X64' and arch == 'AMD64'
+                    and version.product_type == 3 and version.build == 20348)
+    require(admitted, 'selected_runner_image_os_or_architecture_mismatch')
+    return {'runner_label': label, 'image': env['ImageOS'], 'architecture': arch,
+            'product_type': version.product_type, 'windows_build': version.build}
 
 
 def edge_file_version(path):
@@ -168,14 +188,11 @@ class Binding:
 
 
 def run(args, root, execution, observations):
-    require(sys.platform == 'win32' and os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true'
-            and os.environ.get('CI') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-            and os.environ.get('RUNNER_OS') == 'Windows' and os.environ.get('ImageOS') == 'win22',
-            'isolated_github_hosted_windows_2022_opt_in_required')
     if not args.witness_only:
         require(args.exe is not None and args.exe.is_absolute() and args.exe.is_file(), 'absolute_existing_exe_required')
     preflight = runpy.run_path(str(HERE / 'rustdive_desktop_preflight.py'))['inspect_desktop']()
-    require(preflight['windows_build'] == 20348 and preflight['process_session'] not in (None, 0)
+    execution['preflight'] = preflight
+    require(preflight['windows_build'] == execution['host']['windows_build'] and preflight['process_session'] not in (None, 0)
             and preflight['process_session'] == preflight['console_session'] and preflight['input_desktop_readable']
             and preflight['thread_matches_input_desktop_name'], 'not_expected_console_input_desktop')
     execution['windows_build'] = preflight['windows_build']
@@ -252,6 +269,7 @@ def main():
     parser.add_argument('--scratch', required=True, type=Path)
     parser.add_argument('--exe', type=Path)
     parser.add_argument('--witness-only', action='store_true')
+    parser.add_argument('--runner', choices=('windows-2022', 'windows-11-arm'), default='windows-2022')
     args = parser.parse_args()
     exec_row = {'case': 'RD-089', 'kind': 'Execution', 'pilot': True, 'route': 'native',
                 'scope': 'initial-form-only' if args.witness_only else 'form-reset-pilot',
@@ -261,9 +279,15 @@ def main():
     root = None
     try:
         # Fail before any local launch or file creation on an ordinary workstation.
-        require(os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted' and os.environ.get('ImageOS') == 'win22',
-                'isolated_github_hosted_windows_2022_opt_in_required')
-        require(args.scratch.is_absolute() and args.scratch.is_dir(), 'existing_absolute_scratch_required')
+        require(sys.platform == 'win32' and os.name == 'nt', 'windows_required')
+        exec_row['host'] = qualify_runner(args.runner, os.environ, sys.getwindowsversion(), platform.machine())
+        head = os.environ.get('GITHUB_SHA', '')
+        require(re.fullmatch(r'[0-9a-f]{40}', head) is not None, 'exact_source_head_required')
+        exec_row['head'] = head
+        runner_temp = os.environ.get('RUNNER_TEMP')
+        require(runner_temp and args.scratch.is_absolute() and args.scratch.is_dir()
+                and args.scratch.resolve(strict=True) == Path(runner_temp).resolve(strict=True),
+                'existing_absolute_runner_temp_required')
         root = Path(tempfile.mkdtemp(prefix='rustdive-edge-rd089-', dir=args.scratch))
         run(args, root, exec_row, observations)
         exec_row['status'] = 'witness_passed' if args.witness_only else 'passed'
