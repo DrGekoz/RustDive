@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- Let the opt-in Windows foreground-window tap positively verify native HUD exclusion on a fresh daemon without hiding the HUD or taking a monitor screenshot. If the visible HUD and native exclusion cannot be proved, the tap still refuses.
 - Forked DeskDive directly at `68349a83f7df0d822dd96dd9ac20d9a7d2ed553c`; retained its native CLI, HUD, desktop backends, action ownership, and license.
 - Added RustDive Windows branding, a blood-drop keycap executable icon, and a compact indicator with transient annotation captions.
 - Added a Windows background-click fallback using the CUA Driver and bounded loopback SystemOne choice. Only a current native target miss can enter this route; it does not retry uncertain input.
 - Added a text-only draft-preview command with explicit remote approval, without typing or submitting anything.
 - Added opt-in local Parakeet streaming and a read-only two-word preparation hook.
 - Propagated cancellation from Parakeet's two-word preparation to the Windows capture worker without retiring other capture requests.
+- Added an opt-in Windows Frame Tap source that pins one explicitly allowlisted foreground window to a persistent Windows Graphics Capture session. It ends on a failed pin or protection check and never falls back to a monitor.
+- CLI examples use the invoked executable name, so examples match both source builds and the Windows ZIP. Version output and existing MCP registration names are unchanged.
 - Added Windows smoke witnesses and an acceptance contract. See the README for verified results and outstanding release gates.
 - Added a 12-case local-model draft benchmark with independent acceptance and timed reruns. The report retains unsuccessful cases and distinguishes model output from transport failures.
 - Added a live Kev/Win32 adapter witness and published separate acceptance and repeated delivery timings. Native owner routing remains a separate acceptance gate.

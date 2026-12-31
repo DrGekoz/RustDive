@@ -134,9 +134,75 @@ pub struct Native {
     pub io: Arc<Harness>,
     pub semantics: Arc<SemanticCoordinator>,
     pub exclusion: AtomicBool,
+    pub foreground: Option<Arc<AtomicBool>>,
+}
+
+struct PinnedFrames(Arc<AtomicBool>, u8, Arc<SemanticCoordinator>);
+
+impl deskdive::desktop::ForegroundWindowFeed for PinnedFrames {
+    fn bounds(&self) -> Rect {
+        Rect {
+            x: 11,
+            y: 17,
+            width: 2,
+            height: 1,
+        }
+    }
+
+    fn current(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn clear_entry(&self) -> BoxFuture<'_, Result<(), DesktopError>> {
+        Box::pin(async move {
+            let entry = self.2.focused_entry().await?;
+            if entry.sample.state == EntryState::Clear {
+                Ok(())
+            } else {
+                Err(DesktopError::Cancelled)
+            }
+        })
+    }
+
+    fn next_frame(&mut self) -> BoxFuture<'_, Result<Option<image::RgbaImage>, DesktopError>> {
+        Box::pin(async move {
+            if !self.current() {
+                return Err(DesktopError::Cancelled);
+            }
+            if self.1 == 2 {
+                // After two paints the test window is static.
+                return Ok(None);
+            }
+            self.1 += 1;
+            Ok(Some(image::RgbaImage::from_pixel(
+                2,
+                1,
+                image::Rgba([self.1, 5, 9, 255]),
+            )))
+        })
+    }
 }
 
 impl DesktopBackend for Native {
+    fn configure_visibility(
+        &self,
+        _privacy: &deskdive::config::PrivacyConfig,
+    ) -> Result<(), DesktopError> {
+        // This fixture synthesizes the target pane and its pixels; no real
+        // application content is present outside that fixture.
+        Ok(())
+    }
+
+    fn open_foreground_window_feed(
+        &self,
+    ) -> Result<Box<dyn deskdive::desktop::ForegroundWindowFeed>, DesktopError> {
+        Ok(Box::new(PinnedFrames(
+            self.foreground.clone().ok_or(DesktopError::Cancelled)?,
+            0,
+            self.semantics.clone(),
+        )))
+    }
+
     fn observe(&self, request: CaptureRequest) -> BoxFuture<'_, Result<Observation, DesktopError>> {
         self.io.observe(request)
     }

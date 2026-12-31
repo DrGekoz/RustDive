@@ -16,7 +16,7 @@ RustDive is a direct fork of [DeskDive](https://github.com/lymvista/DeskDive) at
 
 [Download the verified unsigned Windows x64 preview](docs/rustdive-desktop-results.md#windows-package-preview) or build from source. This is an Actions artifact, not a signed installer or a desktop release.
 
-On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. The Cargo binary target keeps its upstream name for MCP compatibility; its CLI identifies as RustDive.
+On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. Source builds keep `deskdive.exe` for upstream MCP compatibility; the Windows ZIP contains `RustDive.exe`. Both report `rustdive` in `--version`, and this source branch shows the invoked executable in `--help` examples. From a PowerShell working directory, use `./RustDive.exe` for the extracted ZIP.
 
 ```powershell
 cargo build --locked --bins
@@ -49,6 +49,8 @@ DeskDive owner → native target and motor → dispatch → independent verifica
 The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopback `RUSTDIVE_JEV_ENDPOINT` (the peer serves `/v1/systemone`). `RUSTDIVE_JEV_MODEL` defaults to `kev`. If either endpoint or driver is absent, normal DeskDive routing remains in place. The [CUA jev-use contract](https://github.com/trycua/cua/blob/cua-driver-rs-v0.90.0/skills/jev-use/SKILL.md) separates choose, act, and verify. A current supported single left click on a narrowly permitted native button is the initial fallback scope. A denied, stale, ambiguous, or already dispatched action cannot switch executors. No screen pixels, audio, app titles or editable values are sent to the chooser. The adapter uses current UIA snapshots, not a continuous CUA video feed.
 
 The Windows orb keeps the editor and Stop within reach. Ordinary speech and reply previews use the click-through annotation canvas; editor, policy and confirmation surfaces remain inherited controls. Windows hardware takeover, double-Escape and sensitive-boundary behavior come from DeskDive; see [upstream architecture](docs/architecture.md).
+
+On this source branch, the optional [foreground-window Frame Tap](docs/configuration.md#privacy-boundaries-surface-frame-tap-events-companion-and-voice-output) uses fresh Windows Graphics Capture frames from one allowlisted foreground app for an authenticated local subscriber. It is off by default, verifies native HUD exclusion without using a monitor capture to seed the guard, and never substitutes monitor pixels or follows another app after losing the window pin. It does not feed pixels to the Jev selector. Local WGC and transport tests exercise parts of this path; a live production frame-delivery run is a separate gate.
 
 ## Text-only drafting
 
@@ -99,7 +101,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Parakeet Unified EN 0.6B Q8 CPU, one 2,475 ms WAV | Correct transcript; first two recognized words after 1,040 ms of fed audio and 1,054.34 ms of decode time; full decode 4,219.62 ms, excluding 492.44 ms model load |
 | [Windows native virtual-audio capture into Parakeet](docs/rustdive-desktop-results.md#native-wasapi-capture-to-local-parakeet) | One synthetic phrase passed acceptance and all 3 timed replays; silence did not transcribe. Median 880 ms to the first two words and 2,923 ms to the exact final, from the first qualifying capture packet. |
 | Windows Graphics Capture, four opt-in monitor checks | 4/4 passed on the serial rerun (2.76 s total). The sequential check timed out in an earlier run; the rerun does not establish a continuous active-window feed. |
-| Windows Graphics Capture, exact-window hardware proof | One in-memory WinRT capture session received two different, independently painted frames from its own Win32 window (0.47 s total test time). The fixture did not take focus; the production capture path is unchanged. |
+| Windows Graphics Capture, persistent window fixture | The new WinRT stream received 20/20 distinct paints from one owned Win32 window in one session and rejected samples after pin refusal or cancellation. The fixture did not take focus or exercise an arbitrary app, the real foreground pin, or its HUD. |
 
 An alternate prompt told the model exactly where to find the identifier in the diagnostic. It preserved the JSON identifier, but accepted only 10/12 and passed 9/10 timed reruns: it omitted the requested action for `TypeError`, `SyntaxError`, and one rerun of the required `--count` flag. The baseline harness and criteria are unchanged. These are draft-only diagnostics, not terminal collection or insertion tests.
 

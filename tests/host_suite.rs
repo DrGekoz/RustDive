@@ -2218,6 +2218,7 @@ async fn paused_workflow_retains_the_aborted_receipt_unless_protected() {
             io: io.clone(),
             semantics: Arc::new(SemanticCoordinator::new(provider.clone())),
             exclusion: true.into(),
+            foreground: None,
         });
         let host = LocalHost::new(recorder.start_with(desktop, io.clone()).await);
         let client = register(&host).await.client_scope;
