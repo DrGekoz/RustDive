@@ -1,0 +1,36 @@
+{
+  "kind": "windows-terminal-read-only-preflight",
+  "release_corpus_credit": 0,
+  "input_sent": false,
+  "bound_hwnd_seen": true,
+  "scoped_visible_text_proven": false,
+  "foreground_read_gate_passed": false,
+  "owned_terminal_stopped": true,
+  "windows_build": 26200,
+  "windows_product_type": 1,
+  "architecture": "ARM64",
+  "runner": "windows-11-arm",
+  "head": "92afdbbe0f264a2e6eb736afc8ddec7596315d5c",
+  "uia_witness_sha256": "3e5ce34e67fce38a9a154c34ab9f02ff36bd17437cea3f9e0f31bcc3bd83cbdd",
+  "terminal_exited_before_binding": null,
+  "source_started": true,
+  "console_source_verified": true,
+  "owned_foreground_before": false,
+  "reason": "owned Terminal did not gain normal foreground; pane read remains isolated and no input is possible",
+  "uia_witness_exit": 0,
+  "uia_stages": [
+    "witness-started",
+    "witness-finished"
+  ],
+  "observed": {
+    "owner_matches": false,
+    "matches": 0,
+    "focused_matches": 0,
+    "runtime_id_present": false,
+    "exact_text_matches": false,
+    "exact_pane_input_surface": false,
+    "complete": false
+  },
+  "owned_foreground_after": false,
+  "bound_after_observe": true
+}

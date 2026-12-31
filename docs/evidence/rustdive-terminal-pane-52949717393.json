@@ -1,0 +1,59 @@
+{
+  "kind": "windows-terminal-read-only-preflight",
+  "release_corpus_credit": 0,
+  "input_sent": false,
+  "bound_hwnd_seen": true,
+  "scoped_visible_text_proven": false,
+  "foreground_read_gate_passed": false,
+  "owned_terminal_stopped": true,
+  "windows_build": 20348,
+  "windows_product_type": 3,
+  "architecture": "X64",
+  "runner": "windows-2022",
+  "head": "8339e43a8854ce5af4442f1f3b76bf37856d3c47",
+  "uia_witness_sha256": "20c678c2d3221583b7d65473e6283dbe87b5bcd7ec6e7df99e70e474bb6acd08",
+  "terminal_exited_before_binding": null,
+  "source_started": true,
+  "console_source_verified": true,
+  "console_buffer_readback": {
+    "available": true,
+    "columns": 100,
+    "rows": 25,
+    "exact_line_matches": 1
+  },
+  "owned_foreground_before": true,
+  "uia_witness_exit": 0,
+  "uia_stages": [
+    "witness-started",
+    "native-uia-started",
+    "root-bound",
+    "focused-element-read",
+    "focused-descendant-bound",
+    "bounded-owned-tree",
+    "text-pattern-bound",
+    "visible-ranges-read",
+    "first-range-bound",
+    "next-range-bound",
+    "bounded-text-read",
+    "witness-finished"
+  ],
+  "observed": {
+    "runtime_id_present": true,
+    "matches": 0,
+    "owner_matches": true,
+    "focused_matches": 0,
+    "complete": true,
+    "exact_text_matches": false,
+    "exact_pane_input_surface": false
+  },
+  "range_diagnostics": {
+    "marker_fragment_seen": false,
+    "diagnostic_fragment_seen": false,
+    "expected_substring_seen": false,
+    "ranges_read": 7,
+    "max_range_units": 84
+  },
+  "owned_foreground_after": true,
+  "bound_after_observe": true,
+  "reason": "visible diagnostic and negative control were not both witnessed"
+}
