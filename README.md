@@ -78,8 +78,8 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 
 | Additional verified smoke | Observed result |
 | --- | --- |
-| Windows Rust suites, Parakeet enabled | Serially launched reruns: 978 library and 12 binary tests passed, 0 failed; 14 opt-ins were skipped by the library suite. One earlier run hit an intermittent BrokenPipe in an inherited subprocess test. |
-| Windows CLI suite, Parakeet enabled | 43/43 passed on the [Windows package candidate](docs/rustdive-desktop-results.md#windows-package-preview). |
+| Windows Rust suites, Parakeet enabled | On the combined preview, 980 library and 12 binary tests passed; 14 hardware or opt-in library tests were skipped. An earlier build hit an intermittent BrokenPipe in an inherited subprocess test. |
+| Windows CLI suite, Parakeet enabled | 43/43 passed on the [combined Windows preview](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft). |
 | [Cross-platform source-preview CI](https://github.com/DrGekoz/RustDive/actions/runs/52923348199) | Windows, macOS, Linux and formatting passed at the PR #1 safety-test revision. The macOS job reran after cancellation. Not a desktop acceptance run. |
 | Windows strict Clippy, all targets with Parakeet enabled | Passed with warnings treated as errors |
 | Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |

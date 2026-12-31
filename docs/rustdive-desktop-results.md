@@ -1,6 +1,6 @@
 # Real desktop evidence
 
-The 100-task release gate is open. There is no whole-corpus pass rate or timing result.
+The 100-task Windows 11 release gate is open. The checker found 100 distinct cases and zero accepted results; all 100 are unrun in the release record. The separate Windows Server pilots below are not included in those counts, and there is no whole-corpus timing result.
 
 ## RD-083: Edge back navigation
 
