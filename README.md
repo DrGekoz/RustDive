@@ -58,7 +58,9 @@ On this source branch, the optional [foreground-window Frame Tap](docs/configura
 .\target\debug\deskdive.exe draft --provider ollama --model your-local-model --context-file terminal-output.txt --instruction "Ask for a focused regression test" --json
 ```
 
-Provide exactly one source: `--context-file <FILE>` or an explicit pipe/redirect with `--context-stdin`. The context must be UTF-8, at most 48 KiB. The command sends only the supplied text and instruction to the selected provider and prints a reviewable draft. It never types, presses Enter, or submits. Automatic extraction from a live terminal and insertion into a verified field are not part of this preview.
+Provide exactly one source: `--context-file <FILE>` or an explicit pipe/redirect with `--context-stdin`. The context must be UTF-8, at most 48 KiB. The command sends only the supplied text and instruction to the selected provider and prints a reviewable draft. It never types, presses Enter, or submits. It does not read arbitrary terminal windows or insert anything into them.
+
+With the [optional Pi extension](integrations/pi/README.md), `/rustdive-draft <instruction>` reads the latest completed reply from that Pi session and shows a local draft. Choosing **Stage in Pi editor** places the literal line in the same editor; it does not submit. The Windows 11 ConPTY test verified cancellation while typing, multiline refusal and exact editor staging with no second Pi model request. It did not test external Windows Terminal pane discovery.
 
 For a source build at this revision, append `--for-staging` to the JSON example to require one nonempty printable ASCII line (up to 4,096 bytes). On success the exact string is in `draft`, with `staging_eligible: true` and `submitted: false`. Newlines, terminal control characters, and oversized results are rejected, not rewritten. Use only the parsed `draft` string, not the enclosing JSON or its output newline; this flag does not authorize input or bind an editor.
 

@@ -1,0 +1,23 @@
+{
+  "kind": "rustdive-interactive-pi-editor-v1",
+  "release_corpus_credit": 0,
+  "window_input": false,
+  "windows_build": 22621,
+  "exe_sha256": "c6f8f34f68b83ddf9983ec1a252fb11efb05df99d9f3c72b8b0b85b47d41267a",
+  "pi_version": "1.11.0",
+  "multiline_refused": true,
+  "typing_cancelled_pending_preview": true,
+  "exact_live_pi_output": true,
+  "empty_on_default_confirmation": true,
+  "independent_edit_render": true,
+  "submitted": false,
+  "requests": [
+    "pi_output",
+    "invalid_preview",
+    "pending_preview",
+    "valid_preview",
+    "valid_preview"
+  ],
+  "owned_terminal_stopped": true,
+  "passed": true
+}
