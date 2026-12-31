@@ -30,7 +30,7 @@ Both the product's semantic observation and the independent title witness agreed
 
 ## RD-086: Edge tab retention
 
-The [loopback tab pilot](https://github.com/DrGekoz/RustDive/actions/runs/52926111039) on Windows Server 2022 received a `verified` RustDive reply for a native Enter, and the private server served both test pages. The observer did not independently establish that the second tab was visible and that the first tab was retained. The harness stopped without sending any tab-switch keys and confirmed cleanup of the owned browser. Two page requests are not tab-retention evidence. A [separate retry with independent per-tab visibility and URL checks](https://github.com/DrGekoz/RustDive/actions/runs/52927193199) is also tracked; neither pilot is a timing run.
+The [loopback tab pilot](https://github.com/DrGekoz/RustDive/actions/runs/52926111039) on Windows Server 2022 received a `verified` RustDive reply for a native Enter, and the private server served both test pages. The observer did not independently establish that the second tab was visible and that the first tab was retained. The harness stopped without sending any tab-switch keys and confirmed cleanup of the owned browser. Two page requests are not tab-retention evidence. The [retry with fresh browser challenges](https://github.com/DrGekoz/RustDive/actions/runs/52927193199) also witnessed only page 1, although both pages were served and RustDive verified Enter. It sent no tab-switch keys and cleaned up its owned browser. RD-086 remains unverified; neither pilot is a timing run.
 
 ## Native miss to CUA: separate fixture measurement
 
