@@ -16,7 +16,7 @@ RustDive is a direct fork of [DeskDive](https://github.com/lymvista/DeskDive) at
 
 [Download the verified unsigned Windows x64 preview](docs/rustdive-desktop-results.md#windows-package-preview) or build from source. This is an Actions artifact, not a signed installer or a desktop release.
 
-On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. The Cargo binary target keeps its upstream name for MCP compatibility; its CLI identifies as RustDive.
+On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. Source builds keep `deskdive.exe` for upstream MCP compatibility; the Windows ZIP contains `RustDive.exe`. Both report `rustdive` in `--version`, and this source branch shows the invoked executable in `--help` examples. From a PowerShell working directory, use `./RustDive.exe` for the extracted ZIP.
 
 ```powershell
 cargo build --locked --bins

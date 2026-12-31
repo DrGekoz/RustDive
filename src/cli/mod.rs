@@ -13,6 +13,7 @@ use crate::{
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::{
+    ffi::OsStr,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -34,9 +35,40 @@ fn parse_locale(s: &str) -> Result<Locale, &'static str> {
 fn parse_enum<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, String> {
     serde_json::from_value(s.into()).map_err(|e| e.to_string())
 }
+
+fn example_program(arg0: Option<&OsStr>) -> &str {
+    // Print only a simple basename, never a user path or shell metacharacters.
+    arg0.and_then(|arg| Path::new(arg).file_name())
+        .and_then(OsStr::to_str)
+        .filter(|name| {
+            name.len() <= 128
+                && name
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+        })
+        .unwrap_or("rustdive")
+}
+
+fn example_text(commands: &[&str]) -> String {
+    use std::fmt::Write as _;
+
+    let arg0 = std::env::args_os().next();
+    let program = example_program(arg0.as_deref());
+    let mut out = String::from("EXAMPLES");
+    for command in commands {
+        let _ = write!(out, "\n  {program} {command}");
+    }
+    out.push_str("\n\nDocumentation  https://github.com/DrGekoz/RustDive");
+    out
+}
+
 macro_rules! examples {
     ($($command:literal),+ $(,)?) => {
-        concat!("EXAMPLES", $("\n  rustdive ", $command,)+ "\n\nDocumentation  https://github.com/DrGekoz/RustDive")
+        example_text(&[$($command),+])
     };
 }
 
