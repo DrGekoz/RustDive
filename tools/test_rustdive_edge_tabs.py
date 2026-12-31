@@ -1,6 +1,10 @@
 """Check the tab pilot's request boundary without starting any desktop app."""
 from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import runpy
+import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -89,6 +93,55 @@ class TabPageTests(unittest.TestCase):
             with http.open(pages.url(2), timeout=2) as response:
                 self.assertIn(b'RustDive local page 2', response.read())
             self.assertEqual(pages.snapshot()[1], [1, 2])
+
+
+class TabInventoryTests(unittest.TestCase):
+    def test_real_loopback_reader_reports_only_fixture_ids_and_never_follows_redirects(self):
+        urls = {1: 'http://127.0.0.1:1234/run/page1.html', 2: 'http://127.0.0.1:1234/run/page2.html'}
+        titles = {1: 'example-PAGE1', 2: 'example-PAGE2'}
+        paths = []
+        records = [
+            {'type': 'page', 'id': 'A' * 32, 'url': urls[1], 'title': titles[1]},
+            {'type': 'page', 'id': 'B' * 32, 'url': urls[2], 'title': ''},
+            {'type': 'page', 'id': 'C' * 32, 'url': 'chrome-error://chromewebdata/', 'title': 'should not be logged'},
+            {'type': 'iframe', 'id': 'D' * 32, 'url': urls[2], 'title': titles[2]},
+        ]
+
+        class Handler(BaseHTTPRequestHandler):
+            redirect = False
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                paths.append(self.path)
+                if self.redirect:
+                    self.send_response(302)
+                    self.send_header('Location', '/not-allowed')
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(records).encode('utf-8'))
+
+        with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                profile = Path(tmp)
+                port_file = profile / 'DevToolsActivePort'
+                self.assertIsNone(PILOT['tab_inventory'](profile, urls, titles))
+                port_file.write_text(f'{server.server_port}\n/devtools/browser/12345678-abcd-1234-5678-123456789abc\n', encoding='ascii')
+                result = PILOT['tab_inventory'](profile, urls, titles)
+                self.assertEqual(result, {'targets': {'1': [{'id': 'A' * 32, 'expected_title': True}],
+                                                      '2': [{'id': 'B' * 32, 'expected_title': False}]},
+                                          'other_pages': {'browser_error': 1}})
+                Handler.redirect = True
+                self.assertIsNone(PILOT['tab_inventory'](profile, urls, titles))
+                self.assertEqual(paths, ['/json/list', '/json/list'])
+            finally:
+                server.shutdown()
+                worker.join(3)
 
 
 if __name__ == '__main__':

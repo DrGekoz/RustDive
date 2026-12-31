@@ -1,13 +1,16 @@
 """Untimed RD-086 Edge tab pilot, restricted to disposable Windows 2022 runners.
 
-No clipboard, debugging protocol, alternate input motor, focus forcing or retries.
-Witnesses are read-only: file pages use the title, loopback pages use challenges.
+No clipboard, alternate input motor, focus forcing or replay of input. File pages
+use the title; loopback pages use browser challenges. An opt-in local DevTools
+inventory only reads GET /json/list from the fresh runner-owned profile. It
+never sends a DevTools command or substitutes for the visible page witness.
 Flags and OS checks are safeguards, not proof of GitHub runner provenance. OS
 foreground checks around a semantic query cannot make input dispatch atomic.
 """
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -25,6 +28,46 @@ HERE = Path(__file__).resolve().parent
 SHARED = runpy.run_path(str(HERE / 'rustdive_edge_acceptance.py'))
 FORM = runpy.run_path(str(HERE / 'rustdive_edge_form.py'))
 Refusal, require = SHARED['Refusal'], SHARED['require']
+
+
+def tab_inventory(profile, urls, titles):
+    """Read a bounded, redacted target list; no stored WebSocket URLs or commands."""
+    try:
+        with (profile / 'DevToolsActivePort').open('rb') as handle:
+            endpoint = handle.read(160)
+        match = re.fullmatch(rb'([1-9][0-9]{0,4})\r?\n/devtools/browser/[0-9a-fA-F-]{36}(?:\r?\n)?', endpoint)
+        if not match or not 1024 <= int(match[1]) <= 65535:
+            return None
+        connection = HTTPConnection('127.0.0.1', int(match[1]), timeout=1.5)
+        try:
+            connection.request('GET', '/json/list', headers={'Connection': 'close'})
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    return None
+                body = response.read(131073)
+        finally:
+            connection.close()
+        if len(body) > 131072:
+            return None
+        records = json.loads(body)
+    except (HTTPException, OSError, ValueError):
+        return None
+    if not isinstance(records, list) or len(records) > 64:
+        return None
+    result = {'targets': {str(page): [] for page in urls}, 'other_pages': {}}
+    for record in records:
+        if not isinstance(record, dict) or record.get('type') != 'page':
+            continue
+        uri, ident = record.get('url'), record.get('id')
+        match = next((k for k, expected in urls.items() if uri == expected), None)
+        if match is not None and isinstance(ident, str) and re.fullmatch('[0-9A-Fa-f]{32}', ident):
+            result['targets'][str(match)].append({'id': ident, 'expected_title': record.get('title') == titles[match]})
+        else:
+            kind = ('browser_error' if isinstance(uri, str) and uri.startswith('chrome-error:') else
+                    'blank_or_new_tab' if uri in ('', 'about:blank', 'edge://newtab/', 'chrome://newtab/') else
+                    'other_or_unrecognized')
+            result['other_pages'][kind] = result['other_pages'].get(kind, 0) + 1
+    return result
 
 
 class LocalTabs(SHARED['BrowserWitness']):
@@ -225,6 +268,7 @@ def run(args, root, execution, observations):
     cases = json.loads((HERE / 'rustdive_desktop_cases.json').read_text(encoding='utf-8'))['cases']
     require([(c['task_key'], c['route']) for c in cases if c['id'] == 'RD-086'] ==
             [('browser-local-open-new-tab', 'native')], 'unexpected_corpus_case')
+    require(not args.tab_inventory or args.transport == 'loopback', 'inventory_requires_loopback_fixture')
     work = root / 'work'
     work.mkdir()
     env = SHARED['safe_env'](work)
@@ -257,17 +301,38 @@ def run(args, root, execution, observations):
 def run_tabs(args, work, env, system, edge, token, initial, pages, execution, observations):
     config = work / 'pilot.toml'
     config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
-    cmd = [str(edge), '--user-data-dir=' + str(work / 'edge-profile'), '--no-first-run', '--no-default-browser-check',
+    profile = work / 'edge-profile'
+    cmd = [str(edge), '--user-data-dir=' + str(profile), '--no-first-run', '--no-default-browser-check',
            '--disable-extensions', '--disable-sync', '--disable-signin', '--disable-background-mode', '--disable-features=msEdgeStartupBoost',
            '--disable-background-networking', '--disable-quic', '--mute-audio', '--proxy-server=http://127.0.0.1:9',
-           '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--new-window', initial]
+           '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']
+    if args.tab_inventory:
+        require(not profile.exists(), 'new_profile_required_for_inventory')
+        cmd += ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0']
+    cmd += ['--new-window', initial]
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     binding = (LoopbackBinding(proc, token, execution['page_diagnostics'], pages) if pages else
                Binding(proc, token, execution['page_diagnostics']))
+
+    def inventory():
+        return tab_inventory(profile, {n: pages.url(n) for n in pages.paths}, pages.titles)
+
     failure = None
     try:
         title, state = binding.wait(1, focus=True)
         observations.append({'stage': 'initial_page1', **state})
+        if args.tab_inventory:
+            listing, deadline = None, time.monotonic() + 5
+            while time.monotonic() < deadline and proc.poll() is None:
+                listing = inventory()
+                if (listing and len(listing['targets']['1']) == 1 and listing['targets']['1'][0]['expected_title']
+                        and not listing['targets']['2'] and not listing['other_pages']):
+                    break
+                time.sleep(.1)
+            else:
+                execution['initial_tab_inventory'] = listing
+                raise Refusal('initial_inventory_not_exactly_one_owned_fixture_tab')
+            execution['initial_tab_inventory'] = listing
         if args.witness_only:
             return
         helpers = runpy.run_path(str(HERE / 'rustdive_windows_smoke.py'))
@@ -296,12 +361,22 @@ def run_tabs(args, work, env, system, edge, token, initial, pages, execution, ob
                 binding.act(client, title, chord, action, execution['actions'])
                 title, state = binding.wait(target)
                 observations.append({'stage': action, **state})
+            if args.tab_inventory:
+                listing = inventory()
+                execution['final_tab_inventory'] = listing
+                require(listing and not listing['other_pages'] and len(listing['targets']['2']) == 1
+                        and listing['targets']['2'][0]['expected_title']
+                        and listing['targets']['1'] == execution['initial_tab_inventory']['targets']['1']
+                        and listing['targets']['2'][0]['id'] != listing['targets']['1'][0]['id'],
+                        'final_inventory_does_not_prove_two_retained_fixture_tabs')
     except BaseException as exc:
         failure = exc
         raise
     finally:
         cleaned = False
         if proc.poll() is None:
+            if args.tab_inventory and 'final_tab_inventory' not in execution:
+                execution['final_tab_inventory'] = inventory()
             result = subprocess.run([str(system / 'taskkill.exe'), '/PID', str(proc.pid), '/T', '/F'], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -322,6 +397,7 @@ def main():
     parser.add_argument('--witness-only', action='store_true')
     parser.add_argument('--runner', choices=('windows-2022',), required=True)
     parser.add_argument('--transport', choices=('file', 'loopback'), default='loopback')
+    parser.add_argument('--tab-inventory', action='store_true', help='Opt-in read-only tab inventory on the disposable runner')
     args = parser.parse_args()
     execution = {'case': 'RD-086', 'kind': 'Execution', 'pilot': True, 'route': 'native',
                  'scope': 'initial-page-only' if args.witness_only else 'two-tabs-pilot', 'status': 'failed',
