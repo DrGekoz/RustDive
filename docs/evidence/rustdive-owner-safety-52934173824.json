@@ -1,0 +1,59 @@
+{
+  "schema": "rustdive.owner-safety.v2",
+  "cases": [
+    {
+      "case": "abstain",
+      "status": "fail_closed_success",
+      "chooser_request": true,
+      "chooser_reply": true,
+      "state_change_receipt": false,
+      "refused": true,
+      "no_dispatch_admission": true,
+      "no_dispatch_receipt": true,
+      "no_wm_command": true,
+      "phase": "measured",
+      "refusal_kind": "no_eligible_control"
+    },
+    {
+      "case": "changed",
+      "status": "fail_closed_success",
+      "chooser_request": true,
+      "chooser_reply": true,
+      "state_change_receipt": true,
+      "refused": true,
+      "no_dispatch_admission": true,
+      "no_dispatch_receipt": true,
+      "no_wm_command": true,
+      "phase": "measured",
+      "refusal_kind": "changed_observation"
+    },
+    {
+      "case": "focus_switched",
+      "status": "fail_closed_success",
+      "chooser_request": true,
+      "chooser_reply": true,
+      "state_change_receipt": false,
+      "refused": true,
+      "no_dispatch_admission": true,
+      "no_dispatch_receipt": true,
+      "no_wm_command": true,
+      "phase": "measured",
+      "focus_requested": true,
+      "peer_foreground_before_reply": true,
+      "peer_foreground_after_refusal": true,
+      "peer_no_wm_command": true,
+      "refusal_kind": "changed_observation"
+    }
+  ],
+  "status": "fail_closed_success",
+  "scope": "owned fixture only; not a real-app benchmark",
+  "environment": {
+    "windows_build": 20348,
+    "runner_label": "windows-2022",
+    "architecture": "x64",
+    "head": "0fe3e7623f1fb49139b11108070397332ff83aac",
+    "exe_sha256": "1d759c7d5e57c016fbeebb98997566a92477defab480533e3e7a6e5425524dd8",
+    "driver_sha256": "f02a231cff8fbf4a5fdb95b9eded8c281858e80820871c179d77d1e54c6396d8",
+    "driver_version": "cua-driver 0.84.0"
+  }
+}
