@@ -101,7 +101,7 @@ Set-Content -Path local-bench.toml -Value 'version = 2'
 .\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
 ```
 
-The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. [Two real Edge pilots passed](docs/rustdive-desktop-results.md) on the hosted Windows Server 2022 desktop: follow a local link and go back (RD-083), and edit and reset an offline form (RD-089). These untimed pilots are not Windows 11 acceptance or a corpus score. The [hosted Windows 11 ARM64 check](https://github.com/DrGekoz/RustDive/actions/runs/52918002790) found a readable input desktop, but Windows did not grant foreground to the owned window. No input was sent. **The full 100-task acceptance and timed rerun are still open.**
+The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. [Two untimed Edge pilots passed](docs/rustdive-desktop-results.md) on Windows Server 2022: local link navigation (RD-083) and offline form reset (RD-089). On [Windows 11 ARM64](docs/rustdive-desktop-results.md#windows-11-host-availability), neither the Win32 fixture nor the normally launched Edge form established owned foreground. Both checks stopped before input. Neither environment has submitted a release corpus result: **100 cases unrun at the release gate, no full-corpus timings.**
 
 The [release acceptance contract](docs/rustdive-acceptance.md) also tracks continuous active-window streaming, live mic and physical takeover, and terminal insertion. These are not release-verified. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 
