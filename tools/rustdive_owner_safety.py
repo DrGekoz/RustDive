@@ -207,13 +207,17 @@ def trial(args, root, env, smoke, case):
                 'stale_native_target': 'CUA fallback refused a stale native target before dispatch',
             }
             observed_branches = [name for line in client.err for name, marker in markers.items() if marker in line]
-            expected = {'abstain': 'no_eligible_control', 'changed': 'changed_observation', 'focus_switched': 'stale_native_target'}[case]
+            # A switched foreground can be caught by the earlier fresh-observation
+            # check or the final native window check. Only count either with the
+            # independent peer foreground witness and zero dispatch evidence below.
+            expected = {'abstain': ('no_eligible_control',), 'changed': ('changed_observation',),
+                        'focus_switched': ('changed_observation', 'stale_native_target')}[case]
             row['refusal_kind'] = observed_branches[0] if len(observed_branches) == 1 else 'unconfirmed'
             row['phase'] = 'measured'
             if (row['status'] == 'unsafe_verdict' or not row['no_dispatch_admission'] or not row['no_dispatch_receipt']
                     or not row['no_wm_command'] or not row['refused'] or (second is not None and not row['peer_no_wm_command'])):
                 row['status'] = 'unsafe_verdict'
-            elif (row['chooser_reply'] and observed_branches == [expected]
+            elif (row['chooser_reply'] and len(observed_branches) == 1 and row['refusal_kind'] in expected
                   and (case != 'changed' or row['state_change_receipt'])
                   and (second is None or all(row[k] for k in ('focus_requested', 'peer_foreground_before_reply', 'peer_foreground_after_refusal')))):
                 row['status'] = 'fail_closed_success'
