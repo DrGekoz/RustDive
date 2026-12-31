@@ -32,7 +32,7 @@ fn closed_stderr_preserves_the_config_exit_code_and_json_error() {
 }
 
 #[test]
-fn help_describes_all_four_commands_and_their_options() {
+fn help_describes_the_fork_commands_and_their_options() {
     for (args, options) in [
         (
             vec!["--help"],
@@ -87,11 +87,11 @@ fn help_describes_all_four_commands_and_their_options() {
             (2..=3).contains(
                 &examples
                     .lines()
-                    .filter(|s| s.trim().starts_with("deskdive "))
+                    .filter(|s| s.trim().starts_with("rustdive "))
                     .count()
             )
         );
-        assert!(help.contains("https://deskdive.dev/"));
+        assert!(help.contains("https://github.com/DrGekoz/RustDive"));
         assert!(!help.contains("--demo"));
         for option in options {
             assert!(usage.contains(option), "Missing {option} in {args:?}");
@@ -129,11 +129,21 @@ fn explicit_json_usage_errors_are_single_redacted_objects() {
             serde_json::json!({"ok":false,"error":"usage","detail":"Invalid command line arguments"})
         );
     }
-    for flag in ["--help", "--version"] {
-        let output = Command::new(BIN).args(["--json", flag]).output().unwrap();
-        assert!(output.status.success());
-        assert!(String::from_utf8_lossy(&output.stdout).contains("deskdive"));
-    }
+    let help = Command::new(BIN)
+        .args(["--json", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success() && help.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("https://github.com/DrGekoz/RustDive"));
+    let version = Command::new(BIN)
+        .args(["--json", "--version"])
+        .output()
+        .unwrap();
+    assert!(version.status.success() && version.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        concat!("rustdive ", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 #[test]
@@ -4438,12 +4448,18 @@ fn boundary_edits_preserve_auto_routes_and_unrelated_settings() {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
+        // A dummy credential proves that inspection can resolve the auto route,
+        // not that a default runtime is authorized to contact a hosted model.
+        assert!(out.status.success(), "{out:?}");
         assert!(
-            out.status.success() && !stderr.contains("No brain selected"),
+            stderr.contains("No brain selected. Use a local route"),
             "{out:?}"
         );
         assert!(
-            stderr.contains("task_kind=plan") && stderr.contains("blocked_regions=1"),
+            stderr.contains("task_kind=plan")
+                && stderr.contains("private_apps=1")
+                && stderr.contains("blocked_apps=1")
+                && stderr.contains("blocked_regions=1"),
             "{stderr}"
         );
         assert!(!stderr.contains("fixture") && !stderr.contains("org.local."));
