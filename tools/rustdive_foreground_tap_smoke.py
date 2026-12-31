@@ -182,7 +182,9 @@ max_fps = 15
             if code == 0 and status.get('instance'):
                 REQUIRE(status['instance']['pid'] == child.proc.pid, 'another daemon answered')
                 receipt['daemon_owned'] = True
-                if (status.get('session') or {}).get('hud_visible') is True:
+                supervision = (status.get('session') or {}).get('supervision') or {}
+                receipt['hud_status_available'] = type(supervision.get('hud_visible')) is bool
+                if supervision.get('hud_visible') is True:
                     receipt['hud_visible'] = True
                     break
             time.sleep(.12)
