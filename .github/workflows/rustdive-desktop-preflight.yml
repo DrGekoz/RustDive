@@ -38,13 +38,18 @@ name: RustDive desktop host preflight
         type: boolean
         required: true
         default: false
+      edge_tabs:
+        description: "Verify two local tabs with RustDive's native motor (RD-086) on the disposable runner"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows-host:
-    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety }}
+    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety || inputs.edge_tabs }}
     runs-on: windows-2022
     timeout-minutes: 25
     defaults:
@@ -70,8 +75,11 @@ jobs:
       - name: Prove the Edge form witness on a local file before input
         if: inputs.edge_form
         run: python -I -B tools/rustdive_edge_form.py --witness-only --scratch "%RUNNER_TEMP%"
+      - name: Prove the initial local Edge tab witness without input
+        if: inputs.edge_tabs
+        run: python -I -B tools/rustdive_edge_tabs.py --runner windows-2022 --witness-only --scratch "%RUNNER_TEMP%"
       - name: Build the RustDive Windows CLI from this checkout
-        if: inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety
+        if: inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety || inputs.edge_tabs
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_INCREMENTAL: '0'
@@ -151,6 +159,19 @@ jobs:
             ${{ runner.temp }}/rustdive-edge-rd089-*/witness.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Open a second local Edge tab and verify both tabs persist
+        if: inputs.edge_tabs
+        run: python -I -B tools/rustdive_edge_tabs.py --runner windows-2022 --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+      - name: Retain only the Edge tab execution and witness records
+        if: ${{ always() && inputs.edge_tabs }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-edge-rd086-pilot
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd086-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd086-*/witness.json
+          if-no-files-found: warn
+          retention-days: 14
   windows11-arm-preflight:
     if: inputs.windows11_preflight
     runs-on: windows-11-arm
