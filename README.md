@@ -99,7 +99,7 @@ Set-Content -Path local-bench.toml -Value 'version = 2'
 .\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
 ```
 
-The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. The [RD-083 Edge pilot](docs/rustdive-desktop-results.md) passed on the hosted Windows Server 2022 desktop: RustDive followed a local link and went back; Edge independently reported the expected URL and visible heading at all three stages. This is one untimed real-application pilot, not Windows 11 acceptance or a corpus score. **The full 100-task acceptance and timed rerun are still open.**
+The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. [Two real Edge pilots passed](docs/rustdive-desktop-results.md) on the hosted Windows Server 2022 desktop: follow a local link and go back (RD-083), and edit and reset an offline form (RD-089). Edge independently reported the expected result in both cases. These are untimed pilots, not Windows 11 acceptance or a corpus score. **The full 100-task acceptance and timed rerun are still open.**
 
 The [release acceptance contract](docs/rustdive-acceptance.md) also tracks continuous active-window streaming, live mic and physical takeover, and terminal insertion. These are not release-verified. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 

@@ -14,6 +14,20 @@ The 100-task release gate is open. There is no whole-corpus pass rate or timing 
 
 The run bound both actions to the same owned foreground Edge window and recorded successful standalone MCP replies. A separate browser-side receipt agreed at each stage. Both actions used the native backend. The runner confirmed cleanup of the owned browser process tree. The earlier UI Automation witness timed out before any input ([failed first pilot](https://github.com/DrGekoz/RustDive/actions/runs/52912133227)); the successful retry used browser-side receipts and an initial no-input preflight. This was an untimed real application pilot. It is not Windows 11 evidence and was not submitted as a full acceptance result to the release gate.
 
+## RD-089: Edge offline form reset
+
+[Passed on GitHub's isolated Windows Server 2022 desktop](https://github.com/DrGekoz/RustDive/actions/runs/52915751338) (Windows build 20348, Edge `159.0.4402.55`, RustDive commit `666aa0b1e13f9bed288d3105d413ae41c8a0584e`). Run the `RustDive desktop host preflight` workflow with `edge_form=true` on that commit's branch. The test used Edge's normal window, a disposable profile and an offline `file:` page. The file reported through the title, not a network service. It did not type, move focus or change the field value.
+
+| Stage | RustDive action | Independent browser observation |
+| --- | --- | --- |
+| Starting form | None | Visible default text, input focused |
+| Select current text | Ctrl+A | Default text fully selected in the input |
+| Edit field | Type literal `updated` without Enter | Visible value exactly `updated`, input still focused |
+| Move focus to Reset | Tab | Reset focused; edited text unchanged |
+| Activate native Reset | Space | Visible default text restored; exactly one reset event |
+
+Both the product's semantic observation and the independent title witness agreed on the owned foreground window before each action. The witness recorded zero submits, content-policy violations and page resource requests. That is a page-local result, not an OS-wide network capture. Cleanup of the owned browser tree was confirmed. The [first attempt](https://github.com/DrGekoz/RustDive/actions/runs/52915462241) stopped before input during a separate file-version probe; the passed run used the Windows executable's version resource. This pilot was untimed and does not qualify the Windows 11 release corpus.
+
 ## Native miss to CUA: separate fixture measurement
 
 [Passed on the isolated Windows Server 2022 desktop](https://github.com/DrGekoz/RustDive/actions/runs/52912405063) at `257b8b73b153003eebeac9cabe5866b2015052ad`, with CUA Driver 0.84.0 and a deterministic loopback chooser. One Win32 `WM_COMMAND` arrived at the exact fixture control after a native miss. From the action request, the independent control received the click in 206.1285 ms and the MCP reply arrived in 387.8607 ms. This was one fixture sample, not an application task, a latency distribution, or a live Kev run.
