@@ -171,10 +171,8 @@ mod wav_entrypoint {
                     return Err("WAV must be 16 kHz mono PCM16".into());
                 }
                 format_ok = true;
-            } else if id == b"data" {
-                if data.replace(&bytes[start..stop]).is_some() {
-                    return Err("Repeated WAV data".into());
-                }
+            } else if id == b"data" && data.replace(&bytes[start..stop]).is_some() {
+                return Err("Repeated WAV data".into());
             }
             offset = stop.checked_add(len % 2).ok_or("Invalid WAV padding")?;
             if offset > end {
@@ -186,8 +184,11 @@ mod wav_entrypoint {
             return Err("Invalid WAV format or duration (maximum 30 seconds)".into());
         }
         Ok(data
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(i16::from_le_bytes)
             .collect())
     }
 

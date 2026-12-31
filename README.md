@@ -73,6 +73,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Additional verified smoke | Observed result |
 | --- | --- |
 | Windows Rust library suite, Parakeet enabled | 977 passed, 0 failed, 12 opt-in tests skipped in this suite; the driver and audio smokes below were run separately |
+| Windows strict Clippy, all targets with Parakeet enabled | Passed with warnings treated as errors |
 | Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |
 | Draft CLI, 20 repeated requests, deterministic localhost responder | 20/20 returned the expected preview and `submitted: false`; 44.60 ms p50, 47.18 ms p95 (nearest rank), 1,769.23 ms max |
 | Draft CLI, live Qwen2.5-Coder-7B-Instruct Q4_K_M via local llama.cpp | 2/3 exact-diagnostic checks passed (998.37 and 1,563.89 ms). The cold JSON case took 7,183.63 ms and paraphrased the error instead of naming `JSONDecodeError`. All three returned previews without submitting. |

@@ -234,7 +234,7 @@ async fn run(
                 let split = pending.len() - pending.len() % FRAME;
                 let rest = pending.split_off(split);
                 let chunk = std::mem::replace(&mut pending, rest);
-                for frame in chunk.chunks_exact(FRAME) {
+                for frame in chunk.as_chunks::<FRAME>().0 {
                     if open_epoch(gate.as_ref()) != epoch { break; }
                     let has_voice = voiced(frame);
                     if job.is_none() && !has_voice {

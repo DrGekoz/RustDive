@@ -1550,10 +1550,10 @@ impl<S: Surfaces> Hud<S> {
         }
         let repaint = self.retire_voice(now) || repaint;
         // Privacy, review and editor transitions may replace the compact face.
-        if let (Some(scene), Some(layout)) = (&self.scene, &self.layout) {
-            if self.wants_windows_orb(scene, layout) != layout.windows_orb {
-                return self.draw_scene(scene.clone(), false);
-            }
+        if let (Some(scene), Some(layout)) = (&self.scene, &self.layout)
+            && self.wants_windows_orb(scene, layout) != layout.windows_orb
+        {
+            return self.draw_scene(scene.clone(), false);
         }
         let expired = self.animation.expire_phase(now);
         if expired && self.chrome.compact {
