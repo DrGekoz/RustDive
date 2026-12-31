@@ -873,6 +873,9 @@ impl Surfaces for Windows {
     fn supports_partial_canvas_updates(&self) -> bool {
         true
     }
+    fn uses_rustdive_orb(&self) -> bool {
+        true
+    }
     fn poll_interval(&self) -> Option<Duration> {
         None
     }

@@ -954,6 +954,43 @@ impl Renderer {
         let mut p = raster(layout.bounds)?;
         let radius = layout.radius();
         face(&mut p, radius, s, 240);
+        if layout.windows_orb {
+            // The orb opens the existing panel; the neighbouring controls keep
+            // command entry and emergency Stop directly accessible.
+            let x = layout.orb.x as f32 + layout.orb.width as f32 / 2.;
+            let y = layout.orb.y as f32 + layout.orb.height as f32 / 2.;
+            let mut drop = PathBuilder::new();
+            drop.move_to(x, y - 12. * s);
+            drop.cubic_to(x - 3. * s, y - 7. * s, x - 9. * s, y - 2. * s, x - 9. * s, y + 3. * s);
+            drop.cubic_to(x - 9. * s, y + 9. * s, x - 5. * s, y + 12. * s, x, y + 12. * s);
+            drop.cubic_to(x + 5. * s, y + 12. * s, x + 9. * s, y + 9. * s, x + 9. * s, y + 3. * s);
+            drop.cubic_to(x + 9. * s, y - 2. * s, x + 3. * s, y - 7. * s, x, y - 12. * s);
+            drop.close();
+            if let Some(path) = drop.finish() {
+                let color = if layout.muted { Color::rgb(100, 57, 61) }
+                    else if *state == PillState::Listening { Color::rgb(242, 45, 64) }
+                    else if *state == PillState::Running { Color::rgb(255, 92, 84) }
+                    else { Color::rgb(166, 25, 42) };
+                fill(&mut p, &path, color);
+                stroke(&mut p, &path, Color::rgb(255, 135, 142), s);
+            }
+            if let Some(path) = line_path((x - 3. * s, y), (x - 2. * s, y - 3. * s)) {
+                stroke(&mut p, &path, Color::rgb(255, 202, 202), 1.8 * s);
+            }
+            if let Some(r) = layout.editor {
+                let cx = r.x as f32 + r.width as f32 / 2.;
+                if let Some(path) = line_path((cx - 5. * s, y + 5. * s), (cx + 5. * s, y - 5. * s)) {
+                    stroke(&mut p, &path, INK, 2.5 * s);
+                }
+            }
+            if let Some(r) = layout.stop {
+                let side = px(10.);
+                let square = Rect { x: r.x + (r.width.saturating_sub(side) / 2) as i32,
+                    y: r.y + (r.height.saturating_sub(side) / 2) as i32, width: side, height: side };
+                if let Some(path) = rounded(square, 2. * s) { fill(&mut p, &path, ACCENT); }
+            }
+            return Ok(p);
+        }
         let (x, y) = (21. * s, layout.status.height as f32 / 2.);
         let center = layout.face_height() as f32 / 2.;
         let segment = |p: &mut Pixmap, a, b, color, width| {
@@ -1431,7 +1468,7 @@ impl Renderer {
         if let Some((p, t)) = cues.ripple {
             marks.ring(point(p), 28. - 20. * (1. - t).powi(3), 1. - t);
         }
-        if let Some(text) = &cues.shortcut {
+        if let Some(text) = cues.shortcut.as_ref().or(cues.orb_note.as_ref()) {
             let mut badge = layout.badge(&mut self.fonts, text);
             badge.x -= workspace.x;
             badge.y -= workspace.y;

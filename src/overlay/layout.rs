@@ -61,6 +61,7 @@ pub struct PillLayout {
     pub(super) muted: bool,
     pub(super) sharing: bool,
     pub(super) recording: Option<RecordingMark>,
+    pub(super) windows_orb: bool,
     live_width: u32,
 }
 
@@ -177,6 +178,7 @@ impl PillLayout {
             muted: false,
             sharing: false,
             recording: None,
+            windows_orb: false,
             live_width: 0,
         };
         let stop_w = (34.
@@ -263,6 +265,21 @@ impl PillLayout {
         }
         l.place_pill(options.top_offset, None, None);
         l
+    }
+
+    /// Retain the existing hit-test and Stop machinery in the compact Windows face.
+    pub(super) fn make_windows_orb(&mut self, can_edit: bool) {
+        let px = |n: f32| (n * self.scale).round() as u32;
+        let width = px(if can_edit { 112. } else { 76. });
+        let height = px(44.);
+        self.bounds.width = width;
+        self.bounds.height = height;
+        self.live_width = width;
+        self.orb = rect(px(5.), px(6.), px(32.), px(32.));
+        self.editor = can_edit.then(|| rect(px(40.), px(6.), px(32.), px(32.)));
+        self.stop = Some(rect(width.saturating_sub(px(36.)), px(6.), px(30.), px(32.)));
+        self.status = rect(0, 0, 0, 0);
+        self.windows_orb = true;
     }
 
     /// Move the surface only. All control rectangles stay in bitmap coordinates.

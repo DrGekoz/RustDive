@@ -181,7 +181,17 @@ impl AdmissionDecision {
         } else {
             let pin = match work.resolve(update, &frame, frame.bounds).await {
                 Ok(pin) => pin,
-                Err(err) => return refusal(err),
+                Err(err) => {
+                    #[cfg(windows)]
+                    {
+                        match work.stage_cua_after_native_miss(&frame, update, &err).await? {
+                            Some(pin) => pin,
+                            None => return refusal(err),
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    return refusal(err);
+                }
             };
             let decision = match work.evaluate(&frame, &pin).await {
                 Ok(decision) => decision,

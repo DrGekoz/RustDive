@@ -1289,6 +1289,7 @@ pub struct ControlRuntime {
     pub tray: Option<Arc<dyn crate::tray::TrayHost>>,
     pub timeline: Option<ControlTimelineSink>,
     pub handle_panel_locally: bool,
+    pub early_parakeet: bool,
 }
 
 /// Clones address the same owner. Only start_control creates a session.

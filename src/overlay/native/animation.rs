@@ -216,6 +216,7 @@ pub(in crate::overlay) struct Cues {
     pub drag: Option<(Point, Point)>,
     pub ripple: Option<(Point, f32)>,
     pub shortcut: Option<String>,
+    pub orb_note: Option<String>,
 }
 
 #[derive(Default)]
@@ -413,7 +414,7 @@ impl Canvas {
 
     #[cfg(any(windows, test))]
     pub(super) fn recording_pixels(&self) -> &Pixmap {
-        if self.cues.pointing.is_some() {
+        if self.cues.pointing.is_some() || self.cues.orb_note.is_some() {
             &self.base
         } else {
             self.image()

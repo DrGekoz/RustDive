@@ -828,6 +828,7 @@ pub(super) struct Microphone {
     started_in: Option<u64>,
     check: Option<AddressCheck>,
     transcript: Option<TranscriptSink>,
+    early_parakeet: Option<tokio_util::sync::DropGuard>,
 
     pub events: Output<SpeechEvent>,
     onset: SpeechOnset,

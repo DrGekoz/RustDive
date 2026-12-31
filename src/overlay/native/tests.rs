@@ -52,6 +52,7 @@ struct TestSurfaces {
     canvas: Option<Pixmap>,
     pill_bounds: Option<Rect>,
     canvas_reset: bool,
+    rustdive_orb: bool,
 }
 
 impl Surfaces for TestSurfaces {
@@ -96,6 +97,9 @@ impl Surfaces for TestSurfaces {
     }
     fn supports_transient_canvas(&self) -> bool {
         self.transient
+    }
+    fn uses_rustdive_orb(&self) -> bool {
+        self.rustdive_orb
     }
     fn pointer_position(&self) -> ResultOf<Option<(i32, i32)>> {
         Ok(self.pointer)
@@ -854,6 +858,52 @@ async fn private_voice_coalesces_by_revision_and_retires_on_protection_and_hando
         hud.poll().unwrap();
         assert!(hud.context.voice_line.is_none());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn rustdive_orb_preserves_stop_and_routes_voice_to_private_annotations() {
+    let mut hud = live_on(1280, 96);
+    hud.windows.rustdive_orb = true;
+    hud.windows.transient = true;
+    show(&mut hud, PillState::Listening);
+    let stop = hud.displayed.unwrap().stop.unwrap().1;
+    let idle_face = hud.pill.as_ref().unwrap().clone();
+    let idle_canvas = hud.canvas.as_ref().unwrap().image().clone();
+    assert!(hud.layout.as_ref().unwrap().windows_orb);
+    assert_eq!(idle_face.width(), 112);
+    let line = VoiceLine::final_command(7, 1, "Highlight the settings button");
+    feedback(&hud, 7, 1, HudCueKind::Voice(Some(line)));
+    hud.poll().unwrap();
+    assert_eq!(hud.displayed.unwrap().stop.unwrap().1, stop);
+    assert_eq!(hud.pill.as_ref().unwrap().data(), idle_face.data());
+    let canvas = hud.canvas.as_ref().unwrap();
+    assert_ne!(canvas.image().data(), idle_canvas.data());
+    assert_ne!(canvas.image().data(), canvas.recording_pixels().data());
+
+    if let Some(out) = std::env::var_os("RUSTDIVE_ORB_RENDER_CHECK") {
+        let layout = hud.layout.as_ref().unwrap();
+        let b = layout.bounds;
+        let host = hud.workspace;
+        let crop = layout::intersection(host, Rect { x: b.x - 122, y: b.y - 12, width: 356, height: 125 }).unwrap();
+        let rect = tiny_skia::IntRect::from_xywh(crop.x - host.x, crop.y - host.y, crop.width, crop.height).unwrap();
+        let mut pixels = canvas.image().clone_rect(rect).unwrap();
+        pixels.draw_pixmap(b.x - crop.x, b.y - crop.y, idle_face.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+        let data = pixels.pixels().iter().flat_map(|p| {
+            let c = p.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        }).collect::<Vec<_>>();
+        image::save_buffer(out, &data, pixels.width(), pixels.height(), image::ColorType::Rgba8).unwrap();
+    }
+    tokio::time::advance(Duration::from_secs(2)).await;
+    hud.poll().unwrap();
+    assert!(hud.context.voice_line.is_none());
+    assert_eq!(hud.canvas.as_ref().unwrap().image().data(), idle_canvas.data());
+    show(&mut hud, PillState::Running);
+    assert_eq!(hud.displayed.unwrap().stop.unwrap().1, stop);
+    let mut events = hud.events.stream();
+    hud.windows.inputs = vec![click(hud.layout.as_ref().unwrap().stop)];
+    hud.poll().unwrap();
+    assert_eq!(events.next().now_or_never().unwrap().unwrap().unwrap(), OverlayEvent::StopClicked);
 }
 
 #[tokio::test(start_paused = true)]

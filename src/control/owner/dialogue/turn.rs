@@ -1674,6 +1674,7 @@ impl Owner {
             started_in: None,
             check: None,
             transcript: self.runtime.transcript.clone(),
+            early_parakeet: None,
 
             onset: SpeechOnset::default(),
             events: crate::models::speech::open_microphone(
@@ -1705,6 +1706,9 @@ impl Owner {
 
     pub(in crate::control::owner) fn clear_voice(&mut self) {
         self.has_partial = false;
+        if let Some(mic) = &mut self.speech {
+            mic.early_parakeet = None;
+        }
         if std::mem::take(&mut self.voice_active) {
             self.feedback().send(HudCueKind::Voice(None));
         }
@@ -1717,6 +1721,7 @@ impl Owner {
             }
         } else if self.status.state == Listening {
             self.has_partial = true;
+            self.start_early_parakeet(&text);
             // A prefix may still become dictation. Only complete, local
             // scroll and clear phrases are eligible to show as a draft.
             let command = (!self.config.aliases.matches(&text)
@@ -1727,6 +1732,35 @@ impl Owner {
             .then_some(text.as_str());
             self.voice(|g, r| crate::overlay::VoiceLine::draft(g, r, command));
         }
+    }
+
+    fn start_early_parakeet(&mut self, text: &str) {
+        if !self.runtime.early_parakeet || self.muted || self.protected_input
+            || !crate::models::speech::has_two_words(text)
+            || self.binding.kind != crate::surface::SurfaceKind::Native
+        {
+            return;
+        }
+        let Some(mic) = self.speech.as_mut() else { return };
+        if mic.early_parakeet.is_some() { return; }
+        let token = CancellationToken::new();
+        mic.early_parakeet = Some(token.clone().drop_guard());
+        let desktop = self.desktop.clone();
+        let mut request = self.capture_request.clone();
+        request.max_size = Some((320, 180));
+        // This preparation owns no action grant, never reads a remote model,
+        // and publishes no pixels/evidence. A final utterance starts fresh.
+        tokio::spawn(async move {
+            tracing::debug!(target: "rustdive::speech", "word two: starting passive preparation");
+            let prepare = async {
+                let _ = desktop.observe_passive(request).await;
+            };
+            tokio::select! {
+                biased;
+                _ = token.cancelled() => {},
+                _ = tokio::time::timeout(std::time::Duration::from_millis(450), prepare) => {},
+            }
+        });
     }
 
     fn ignored_voice(&mut self, reason: &str) {

@@ -19,6 +19,7 @@ pub mod overlay;
 mod private_fs;
 pub mod recording;
 pub mod runtime_scope;
+pub mod rustdive;
 pub mod screenshots;
 #[cfg(target_os = "linux")]
 pub mod session;

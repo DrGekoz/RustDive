@@ -1,5 +1,8 @@
 //! One in-flight operation. Only the owner polls this future, so cancellation
 //! never leaves a detached task able to inject input into a later generation.
+#[cfg(windows)]
+mod cua;
+
 use std::future::Future;
 use tokio_util::sync::CancellationToken;
 
@@ -696,6 +699,10 @@ impl Work {
         pin: Option<&ResolvedAction>,
     ) -> Result<(Receipt, Option<Rect>), ControlError> {
         if let Some(pin) = pin {
+            #[cfg(windows)]
+            if let Some(receipt) = self.execute_prepared_cua(before, pin).await? {
+                return Ok(receipt);
+            }
             let point = |(x, y)| NormPoint::from_pixel(before.bounds, x, y);
             let primitive = match pin.step {
                 ResolvedStep::Move(target) => Primitive::Move {
@@ -741,7 +748,14 @@ impl Work {
         {
             *before = self.capture(self.capture_request.clone()).await?;
         }
-        self.drive(before, goal).await
+        #[cfg(windows)]
+        {
+            self.drive_native_with_cua_fallback(before, goal).await
+        }
+        #[cfg(not(windows))]
+        {
+            self.drive(before, goal).await
+        }
     }
 
     /// Refresh the live foreground observation whenever `before` appears to

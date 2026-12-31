@@ -1,9 +1,18 @@
 mod eot;
 pub(crate) mod keyword;
 mod openai;
+#[cfg(feature = "parakeet")]
+mod parakeet;
 
 pub use eot::with_eot;
 pub(crate) use keyword::PlaybackEcho;
+
+pub(crate) fn has_two_words(text: &str) -> bool {
+    text.split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .take(2)
+        .count() == 2
+}
 
 use std::sync::{Arc, Mutex};
 
@@ -96,6 +105,11 @@ pub fn build(
     api_key: Option<&str>,
 ) -> Result<Arc<dyn Speech>, ModelError> {
     bind(profile, api_key, Billing::default())
+}
+
+#[cfg(feature = "parakeet")]
+pub fn local_parakeet(path: &std::path::Path) -> Result<Arc<dyn Speech>, ModelError> {
+    Ok(with_voice_gate(Arc::new(parakeet::Local::new(path)?)))
 }
 
 pub(super) fn bind(
