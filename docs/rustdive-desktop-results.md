@@ -76,6 +76,8 @@ Both Gemma runs used Windows 11 x64 build 22621, a GeForce RTX 3070, and an owne
 
 On the exact harness source linked above, a fresh `cargo fmt --all --check` passed; the filtered RustDive library suite passed 10 tests with 2 hardware opt-ins skipped, and the Windows CLI suite passed all 43 tests. These checks do not exercise a terminal window.
 
+The [separately rebuilt source preview](https://github.com/DrGekoz/RustDive/commit/437fd6f5efcd9c6f5995d30e6ebd2e5ca8f466ae) repeated all 12 acceptance checks and all 12 timed drafts with Gemma. Elapsed from Pi launch to preview: 2,285.75 ms p50 and 2,540.85 ms p95/max; the draft-only portion was 304.62 ms p50 and 369.95 ms p95. The first attempt on this build hit the 83-second outer process timeout during the timed phase and wrote no final report; it supplies no benchmark statistics. The clean retry used a longer outer watchdog and unchanged per-call limits and acceptance. The [retry record](evidence/rustdive-pi-draft-437fd6f.json) binds the actual executable, model and per-case receipts. No window input was exercised.
+
 ## Windows Terminal pane read-only preflight
 
 The test starts an isolated, signed Microsoft Windows Terminal x64 v1.25.3551.0 on hosted Windows Server 2022 build 20348. It opens one owned pane and runs a disposable Python command that emits a known diagnostic. No pilot reads a user's existing shell, forces foreground, sends input, or earns release-corpus credit. The initial [download check](https://github.com/DrGekoz/RustDive/actions/runs/52944766239) stopped before launch because the release tag is not the signed executable's file version (`1.25.2612.21001`). Later runs verify both the pinned archive digest and the Microsoft signature.
