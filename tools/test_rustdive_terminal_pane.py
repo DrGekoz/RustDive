@@ -29,12 +29,16 @@ class TerminalPaneTests(unittest.TestCase):
         diagnostic = dict(owner_matches=True, matches=0, focused_matches=0, runtime_id_present=True,
                           exact_text_matches=False, exact_pane_input_surface=False, complete=True,
                           marker_fragment_seen=True, diagnostic_fragment_seen=True, expected_substring_seen=True,
-                          ranges_read=2, max_range_units=140)
+                          ranges_read=2, max_range_units=140, document_ranges_read=1,
+                          document_excerpt_exact_line_seen=True, document_excerpt_limit_hit=False)
         receipt, ranges = split_observation(diagnostic)
         self.assertFalse(admit_observation(receipt))
         self.assertTrue(ranges['expected_substring_seen'])
+        self.assertTrue(ranges['document_excerpt_exact_line_seen'])
+        self.assertNotIn('document_excerpt_exact_line_seen', receipt)
         for mutation in (dict(text='private'), dict(ranges_read=True), dict(max_range_units=4097),
-                         dict(diagnostic_fragment_seen='raw')):
+                         dict(diagnostic_fragment_seen='raw'), dict(document_ranges_read=5),
+                         dict(document_ranges_read=0), dict(document_excerpt_limit_hit='raw')):
             with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, 'invalid visible range'):
                 split_observation(dict(diagnostic, **mutation))
 

@@ -26,8 +26,10 @@ static void mark(const char* stage) {
 struct Observation {
     bool owner = false, runtime = false, absent = true, focus = false, complete = false;
     bool marker_fragment_seen = false, diagnostic_fragment_seen = false, expected_substring_seen = false;
+    bool document_excerpt_exact_line_seen = false, document_excerpt_limit_hit = false;
     int matches = 0, focused_matches = 0;
     int ranges_read = 0, max_range_units = 0;
+    int document_ranges_attempted = 0, document_ranges_read = 0;
 };
 
 struct RuntimeId {
@@ -56,6 +58,28 @@ static void read_lines(std::wstring_view lines, std::wstring_view expected, std:
         if (end == std::wstring_view::npos) break;
         lines.remove_prefix(end + 1);
     }
+}
+
+// Diagnostic only: a hit in this excerpt may be offscreen. Never feed it to positive or absent.
+static void inspect_document_excerpt(IUIAutomationTextPattern* text, std::wstring_view expected,
+                                     std::wstring_view excluded, Observation& result) {
+    if (result.document_ranges_attempted >= 4) return;
+    ++result.document_ranges_attempted;
+    mark("document-excerpt-started");
+    ComPtr<IUIAutomationTextRange> document;
+    if (FAILED(text->get_DocumentRange(&document)) || !document) return;
+    Text raw;
+    if (FAILED(document->GetText(4097, &raw.value)) || !raw.value) return;
+    ++result.document_ranges_read;
+    mark("document-excerpt-read");
+    const auto units = SysStringLen(raw.value);
+    if (units > 4096) {
+        result.document_excerpt_limit_hit = true;
+        return;
+    }
+    bool offscreen_absent = true;
+    read_lines({raw.value, static_cast<size_t>(units)}, expected, excluded,
+               result.document_excerpt_exact_line_seen, offscreen_absent);
 }
 
 static bool read_ranges(IUIAutomationElement* element, std::wstring_view expected,
@@ -90,6 +114,7 @@ static bool read_ranges(IUIAutomationElement* element, std::wstring_view expecte
         read_lines(visible, expected, excluded, positive, result.absent);
     }
     if (count) mark("bounded-text-read");
+    if (!positive) inspect_document_excerpt(text.Get(), expected, excluded, result);
     return true;
 }
 
@@ -199,10 +224,12 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("{\"owner_matches\":%s,\"matches\":%d,\"focused_matches\":%d,\"runtime_id_present\":%s,"
                 "\"exact_text_matches\":%s,\"exact_pane_input_surface\":%s,\"complete\":%s,"
                 "\"marker_fragment_seen\":%s,\"diagnostic_fragment_seen\":%s,\"expected_substring_seen\":%s,"
-                "\"ranges_read\":%d,\"max_range_units\":%d}\n",
+                "\"ranges_read\":%d,\"max_range_units\":%d,\"document_ranges_read\":%d,"
+                "\"document_excerpt_exact_line_seen\":%s,\"document_excerpt_limit_hit\":%s}\n",
                 flag(r.owner), r.matches, r.focused_matches, flag(r.runtime),
                 flag(r.matches == 1 && r.absent), flag(r.focus), flag(r.complete),
                 flag(r.marker_fragment_seen), flag(r.diagnostic_fragment_seen), flag(r.expected_substring_seen),
-                r.ranges_read, r.max_range_units);
+                r.ranges_read, r.max_range_units, r.document_ranges_read,
+                flag(r.document_excerpt_exact_line_seen), flag(r.document_excerpt_limit_hit));
     return 0;
 }

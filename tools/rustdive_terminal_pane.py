@@ -25,11 +25,13 @@ FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-h
 RUNNERS = {'windows-2022': ('X64', 'win22', 0x8664),
            'windows-11-arm': ('ARM64', 'win11-vs2026-arm64', 0xaa64)}
 BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
-COUNTS = {'matches': 96, 'focused_matches': 96, 'ranges_read': 96 * 32, 'max_range_units': 4096}
-RANGE_FLAGS = {'marker_fragment_seen', 'diagnostic_fragment_seen', 'expected_substring_seen'}
+COUNTS = {'matches': 96, 'focused_matches': 96, 'ranges_read': 96 * 32, 'max_range_units': 4096,
+          'document_ranges_read': 4}
+DOCUMENT_FLAGS = {'document_excerpt_exact_line_seen', 'document_excerpt_limit_hit'}
+RANGE_FLAGS = {'marker_fragment_seen', 'diagnostic_fragment_seen', 'expected_substring_seen'} | DOCUMENT_FLAGS
 STAGES = (b'witness-started', b'native-uia-started', b'root-bound', b'focused-element-read',
           b'focused-descendant-bound', b'bounded-owned-tree', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
-          b'next-range-bound', b'bounded-text-read', b'witness-finished')
+          b'next-range-bound', b'bounded-text-read', b'document-excerpt-started', b'document-excerpt-read', b'witness-finished')
 
 
 def qualifies_runner(label, env, windows_build, product_type, platform, native):
@@ -74,7 +76,8 @@ def admit_observation(seen):
 def split_observation(payload):
     require(isinstance(payload, dict) and set(payload) == BOOLEAN | COUNTS.keys() | RANGE_FLAGS
             and all(type(payload[k]) is bool for k in BOOLEAN | RANGE_FLAGS)
-            and all(type(payload[k]) is int and 0 <= payload[k] <= limit for k, limit in COUNTS.items()),
+            and all(type(payload[k]) is int and 0 <= payload[k] <= limit for k, limit in COUNTS.items())
+            and (payload['document_ranges_read'] or not any(payload[k] for k in DOCUMENT_FLAGS)),
             'invalid visible range witness receipt')
     admission_keys = BOOLEAN | {'matches', 'focused_matches'}
     return ({k: payload[k] for k in admission_keys}, {k: v for k, v in payload.items() if k not in admission_keys})
