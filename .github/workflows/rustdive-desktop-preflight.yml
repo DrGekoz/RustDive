@@ -8,6 +8,11 @@ name: RustDive desktop host preflight
         type: boolean
         required: true
         default: false
+      edge_pilot:
+        description: "Run one untimed native Edge acceptance pilot (RD-083) on the disposable runner"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -31,7 +36,7 @@ jobs:
       - name: Verify Windows grants foreground to an owned fixture (no input)
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
       - name: Build the RustDive Windows CLI from this checkout
-        if: inputs.owner_smoke
+        if: inputs.owner_smoke || inputs.edge_pilot
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_INCREMENTAL: '0'
@@ -63,3 +68,16 @@ jobs:
       - name: Test the production owner route with an independent Win32 receipt
         if: inputs.owner_smoke
         run: python -I -B tools/rustdive_windows_smoke.py --exe "%CD%\target\debug\deskdive.exe" --cua "%RUSTDIVE_TEST_CUA%" --scratch "%RUNNER_TEMP%"
+      - name: Run the untimed offline Edge back-navigation pilot
+        if: inputs.edge_pilot
+        run: python -I -B tools/rustdive_edge_acceptance.py --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+      - name: Retain only Edge pilot execution and witness JSON
+        if: ${{ always() && inputs.edge_pilot }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-edge-rd083-pilot
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd083-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd083-*/witness.json
+          if-no-files-found: warn
+          retention-days: 7
