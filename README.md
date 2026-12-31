@@ -98,7 +98,9 @@ Set-Content -Path local-bench.toml -Value 'version = 2'
 .\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
 ```
 
-The [release acceptance contract](docs/rustdive-acceptance.md) tracks open evidence. Continuous active-window CUA streaming, live mic and physical takeover, terminal insertion, and 100 distinct real Windows tasks with timing are **not release-verified**. No 100-task score is published. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
+The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. The gate reports **0/100 accepted, 100 unrun, no timings**. The Windows 11 host has a readable input desktop but refused foreground to the disposable test window, so the native owner smoke stopped before input. A host preflight or fixture result does not count toward release acceptance.
+
+The [release acceptance contract](docs/rustdive-acceptance.md) also tracks continuous active-window streaming, live mic and physical takeover, and terminal insertion. These are not release-verified. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 
 ## Documentation and credits
 

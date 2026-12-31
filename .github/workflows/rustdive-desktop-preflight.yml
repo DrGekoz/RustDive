@@ -1,0 +1,26 @@
+name: RustDive desktop host preflight
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-host:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
+        with:
+          persist-credentials: false
+      - name: Test the evidence gate, not desktop tasks
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: python -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py
+      - name: Verify Windows grants foreground to an owned fixture (no input)
+        run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground

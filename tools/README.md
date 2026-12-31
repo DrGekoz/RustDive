@@ -57,3 +57,22 @@ cargo test --locked --features parakeet --lib desktop::win32::wgc::owned_window_
 ```
 
 See [release acceptance](../docs/rustdive-acceptance.md). None of these diagnostics counts toward the 100 distinct real application tasks. The inherited read-only capture benchmark is separate, as are Rust unit and protocol tests.
+
+## Real desktop acceptance
+
+Use an isolated interactive Windows desktop with the actual apps, disposable documents and a private clipboard. The read-only host check tests the process's input desktop; the optional owned-foreground check opens and closes one fixture, but never captures or sends input. A refusal means do not run foreground-bound cases there.
+
+```powershell
+py -3 -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+py -3 -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py
+py -3 -I -B tools/rustdive_desktop_gate.py
+```
+
+The [versioned corpus](rustdive_desktop_cases.json) defines the route, starting state, independent check and cleanup for each task. Run the real tasks first and retain separate RustDive execution and application-side evidence. Do not substitute a fixture, another app or another route for a blocked case. The gate reads existing records; it does not automate apps or make evidence on its own. Hashes bind records, but do not prove the contents of a screenshot or assertion.
+
+```powershell
+py -3 -I -B tools/rustdive_desktop_gate.py --results acceptance.json --evidence-root C:/scratch/evidence
+py -3 -I -B tools/rustdive_desktop_gate.py --results acceptance.json --timings timed-rerun.json --evidence-root C:/scratch/evidence
+```
+
+The first command can report `acceptance_complete: true`, which permits beginning the timed reruns. The second requires exactly the accepted IDs with separate, later evidence and timings; exit 0 requires `timings_verified: true`. With no records the gate reports all 100 cases as unrun and exits 1. Invalid records exit 2. The manual GitHub Actions desktop-host preflight is an environment diagnostic only; a standard Windows Server runner is not Windows 11 acceptance evidence.
