@@ -1074,6 +1074,308 @@ fn capture_modules_survive_repeated_session_teardown() {
     }
 }
 
+// This is deliberately test-only: an HWND capture API must not be exposed to
+// product callers until consent, sensitive-window policy and window binding are
+// integrated. It never falls back to monitor or desktop capture.
+#[cfg(all(test, target_arch = "x86_64"))]
+mod owned_window_capture_test {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
+        UI::WindowsAndMessaging::*,
+    };
+
+    // Win64 IGraphicsCaptureItemInterop: IUnknown slots 0..2, then
+    // CreateForWindow slot 3 and CreateForMonitor slot 4.
+    #[repr(C)]
+    struct WindowFactory {
+        base: IUnknown_Vtbl,
+        for_window: unsafe extern "system" fn(Raw, HWND, Key, Out) -> i32,
+        for_monitor: usize,
+    }
+
+    // IGraphicsCaptureItem is IInspectable followed by DisplayName, Size,
+    // Closed add/remove. Size is returned through an ABI SizeInt32 pointer.
+    #[repr(C)]
+    struct Item {
+        base: IInspectable_Vtbl,
+        display_name: usize,
+        size: unsafe extern "system" fn(Raw, *mut Size) -> i32,
+    }
+    const _: () = {
+        assert!(size_of::<usize>() == 8);
+        assert!(std::mem::offset_of!(WindowFactory, for_window) == 3 * 8);
+        assert!(std::mem::offset_of!(Item, size) == 7 * 8);
+        assert!(size_of::<Size>() == 8);
+    };
+
+    const RED: u32 = 0x0000_00e4; // COLORREF: RGB(228,0,0)
+    const BLUE: u32 = 0x00e4_0000; // COLORREF: RGB(0,0,228)
+    static COLOR: AtomicU32 = AtomicU32::new(RED);
+    static PAINT_RED: AtomicU32 = AtomicU32::new(0);
+    static PAINT_BLUE: AtomicU32 = AtomicU32::new(0);
+    static PAINT_ERROR: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "system" fn window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_TIMER if wparam == 1 => {
+                unsafe {
+                    KillTimer(hwnd, 1);
+                }
+                COLOR.store(BLUE, Ordering::SeqCst);
+                unsafe {
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                0
+            }
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = unsafe { BeginPaint(hwnd, &mut paint) };
+                let color = COLOR.load(Ordering::SeqCst);
+                let brush = unsafe { CreateSolidBrush(color) };
+                // This marker is deep inside the client, away from any edge or
+                // non-client area. The rest of the window is never sampled.
+                let marker = RECT {
+                    left: 64,
+                    top: 64,
+                    right: 224,
+                    bottom: 160,
+                };
+                let ok = !dc.is_null()
+                    && !brush.is_null()
+                    && unsafe { FillRect(dc, &marker, brush) } != 0;
+                if !brush.is_null() {
+                    unsafe {
+                        DeleteObject(brush);
+                    }
+                }
+                let ended = unsafe { EndPaint(hwnd, &paint) } != 0;
+                if ok && ended {
+                    if color == RED {
+                        PAINT_RED.fetch_add(1, Ordering::SeqCst);
+                    } else {
+                        PAINT_BLUE.fetch_add(1, Ordering::SeqCst);
+                    }
+                } else {
+                    PAINT_ERROR.store(1, Ordering::SeqCst);
+                }
+                0
+            }
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
+    }
+
+    struct Fixture {
+        hwnd: HWND,
+        instance: HMODULE,
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            unsafe {
+                if IsWindow(self.hwnd) != 0 {
+                    DestroyWindow(self.hwnd);
+                }
+                UnregisterClassW(w!("RustDive.WgcOwnedFixture"), self.instance);
+            }
+        }
+    }
+    impl Fixture {
+        fn new() -> Self {
+            COLOR.store(RED, Ordering::SeqCst);
+            PAINT_RED.store(0, Ordering::SeqCst);
+            PAINT_BLUE.store(0, Ordering::SeqCst);
+            PAINT_ERROR.store(0, Ordering::SeqCst);
+            let instance = unsafe { GetModuleHandleW(null()) };
+            assert!(!instance.is_null());
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                lpszClassName: w!("RustDive.WgcOwnedFixture"),
+                ..Default::default()
+            };
+            assert_ne!(
+                unsafe { RegisterClassW(&class) },
+                0,
+                "fixture class registration failed"
+            );
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    // CreateForWindow rejects WS_EX_NOACTIVATE on this host.
+                    // Use normal app-window styles and show it without activating.
+                    0,
+                    class.lpszClassName,
+                    w!("RustDive WGC test"),
+                    WS_OVERLAPPEDWINDOW,
+                    100,
+                    100,
+                    320,
+                    240,
+                    null_mut(),
+                    null_mut(),
+                    instance,
+                    null(),
+                )
+            };
+            if hwnd.is_null() {
+                unsafe {
+                    UnregisterClassW(class.lpszClassName, instance);
+                }
+                panic!("fixture creation failed: {}", io::Error::last_os_error());
+            }
+            let fixture = Self { hwnd, instance };
+            fixture.check_owned();
+            unsafe {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            assert_ne!(unsafe { GetForegroundWindow() }, hwnd);
+            fixture
+        }
+        fn check_owned(&self) {
+            let mut pid = 0;
+            assert_ne!(unsafe { IsWindow(self.hwnd) }, 0, "fixture HWND closed");
+            let thread = unsafe { GetWindowThreadProcessId(self.hwnd, &mut pid) };
+            assert_eq!(pid, std::process::id(), "fixture HWND owner changed");
+            assert_eq!(
+                thread,
+                unsafe { GetCurrentThreadId() },
+                "fixture thread changed"
+            );
+        }
+        fn pump(&self) {
+            self.check_owned();
+            let mut message = MSG::default();
+            // Filter to this owned HWND; never dispatch other windows' messages.
+            while unsafe { PeekMessageW(&mut message, self.hwnd, 0, 0, PM_REMOVE) } != 0 {
+                unsafe {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            self.check_owned();
+            assert_eq!(
+                PAINT_ERROR.load(Ordering::SeqCst),
+                0,
+                "fixture paint failed"
+            );
+        }
+    }
+
+    fn item_for_owned_window(rt: &WinRt, fixture: &Fixture) -> (Com<IInspectable_Vtbl>, Size) {
+        fixture.check_owned();
+        let factory = rt
+            .factory::<WindowFactory>(
+                "Windows.Graphics.Capture.GraphicsCaptureItem",
+                GUID::from_u128(0x3628e81b_3cac_4c60_b7f4_23ce0e0c3356),
+            )
+            .unwrap();
+        static CAPTURE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        retain_capture_module(&CAPTURE, factory.v().for_window as *const u16).unwrap();
+        let iid = GUID::from_u128(0x79c3f95b_31f7_4ec2_a464_632ef5d30760);
+        let item = Com::<IInspectable_Vtbl>::new("CreateForWindow", |out| unsafe {
+            (factory.v().for_window)(factory.0, fixture.hwnd, &iid, out)
+        })
+        .unwrap();
+        fixture.check_owned();
+        // The returned owned reference has the requested IGraphicsCaptureItem
+        // vtable. It and the WinRT apartment remain alive while the slot is read
+        // and while Wgc::open creates the pool/session; no borrowed COM pointer
+        // escapes this scope. The session owns its own reference to the item.
+        let vtable = unsafe { &**item.0.cast::<*const Item>() };
+        let mut size = Size {
+            width: 0,
+            height: 0,
+        };
+        check(
+            unsafe { (vtable.size)(item.0, &mut size) },
+            "GraphicsCaptureItem.Size",
+        )
+        .unwrap();
+        assert!(size.width > 0 && size.height > 0 && size.width <= 4096 && size.height <= 4096);
+        (item, size)
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop, DWM and hardware WGC; run alone"]
+    fn owned_window_wgc_captures_two_painted_pulses_in_one_session() {
+        let _dpi = super::super::PhysicalPixels::enter().unwrap();
+        let fixture = Fixture::new();
+        let gpu = Gpu::new(WinRt::new().unwrap()).unwrap();
+        let (item, size) = item_for_owned_window(&gpu._rt, &fixture);
+        let dimensions = (size.width as u32, size.height as u32);
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: dimensions.0,
+            height: dimensions.1,
+        };
+        let mut capture = without_cursor(Wgc::open(Rc::clone(&gpu), &item, area).unwrap()).unwrap();
+        capture.start().unwrap();
+        let mut frame = vec![0u8; dimensions.0 as usize * dimensions.1 as usize * 4];
+        let mut observed = [Vec::new(), Vec::new()];
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let mut frames = 0;
+        let mut phase = 0;
+        let mut timer_started = false;
+        while Instant::now() < deadline && frames < 600 && phase < 2 {
+            fixture.pump();
+            let painted = if phase == 0 { &PAINT_RED } else { &PAINT_BLUE };
+            fixture.check_owned();
+            if capture.read(&mut frame, dimensions).unwrap() {
+                frames += 1;
+                // Read supplies BGRA. Require a sizeable exact-color client
+                // marker AND an independent completed WM_PAINT witness.
+                let expected: [u8; 3] = if phase == 0 { [0, 0, 228] } else { [228, 0, 0] };
+                let width = dimensions.0 as usize;
+                let height = dimensions.1 as usize;
+                let matched = frame
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, p)| {
+                        let (x, y) = (i % width, i / width);
+                        x >= width / 4
+                            && x < width * 3 / 4
+                            && y >= height / 4
+                            && y < height * 3 / 4
+                            && p[..3] == expected
+                    })
+                    .count();
+                if painted.load(Ordering::SeqCst) > 0 && matched >= 2000 {
+                    observed[phase] = frame.clone();
+                    phase += 1;
+                    if phase == 1 {
+                        fixture.check_owned();
+                        assert_ne!(unsafe { SetTimer(fixture.hwnd, 1, 250, None) }, 0);
+                        timer_started = true;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            timer_started && phase == 2,
+            "missing painted pulse(s): phase={phase}, frames={frames}"
+        );
+        assert!(observed[0] != observed[1], "captured frames did not change");
+        fixture.check_owned();
+        // Explicit ordering: session/pool and item are gone before HWND and
+        // apartment teardown, including on unwind via local drop order.
+        drop(capture);
+        drop(item);
+        gpu.flush();
+        drop(gpu);
+        drop(fixture);
+    }
+}
+
 #[cfg(test)]
 mod observation_tests {
     use super::*;

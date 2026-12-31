@@ -48,4 +48,10 @@ $env:RUSTDIVE_PARAKEET_EXPECTED = 'Please highlight the Zoom button'
 cargo test --locked --features parakeet --lib parakeet_wav_stream -- --ignored --nocapture
 ```
 
+On an interactive Windows x64 desktop with DWM and hardware Windows Graphics Capture, run the exact-window witness alone. It checks two independently painted colours in one in-memory session, without taking focus, sending input or falling back to monitor capture. No frames are saved, and this test does not enable the feature for product callers.
+
+```powershell
+cargo test --locked --features parakeet --lib desktop::win32::wgc::owned_window_capture_test::owned_window_wgc_captures_two_painted_pulses_in_one_session -- --exact --ignored --test-threads=1 --nocapture
+```
+
 See [release acceptance](../docs/rustdive-acceptance.md). None of these diagnostics counts toward the 100 distinct real application tasks. The inherited read-only capture benchmark is separate, as are Rust unit and protocol tests.
