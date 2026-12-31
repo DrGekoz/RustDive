@@ -126,6 +126,7 @@ enum Command {
     #[cfg(not(target_os = "macos"))]
     SuppressVoice,
     FrameTap(FrameTapState),
+    VerifyWindowFrameTap,
     Present(Scene, Option<HudContext>),
     Reserved(PresentationTicket, Scene, HudContext),
     Finish(Scene, HudContext),
@@ -459,6 +460,10 @@ impl Overlay for NativeOverlay {
 
     fn bind_frame_tap(&self, connection: crate::surface::LocalConnection) {
         *self.shared.tap_connection.lock().unwrap() = Some(connection);
+    }
+
+    fn verify_window_frame_tap(&self) -> BoxFuture<'_, ResultOf<()>> {
+        self.request(Command::VerifyWindowFrameTap)
     }
 
     fn set_frame_tap(&self, state: FrameTapState) -> BoxFuture<'_, ResultOf<()>> {
@@ -810,6 +815,21 @@ impl<S: Surfaces> Hud<S> {
             Command::Wake => Ok(()),
             #[cfg(not(target_os = "macos"))]
             Command::SuppressVoice => self.clear_for_recording(),
+            Command::VerifyWindowFrameTap => {
+                if self.hidden != 0
+                    || self.options.share_annotations
+                    || self.layout.is_none()
+                    || self.shared.notice_hidden.load(Ordering::Acquire)
+                {
+                    return Err(OverlayError::sharing_unavailable());
+                }
+                let strategy = self.windows.capture_strategy()?;
+                self.record_strategy(strategy);
+                if strategy != CaptureStrategy::Native {
+                    return Err(OverlayError::sharing_unavailable());
+                }
+                Ok(())
+            }
             Command::FrameTap(state) => {
                 if state == FrameTapState::Sharing
                     && (self.hidden != 0

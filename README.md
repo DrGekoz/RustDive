@@ -50,7 +50,7 @@ The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopbac
 
 The Windows orb keeps the editor and Stop within reach. Ordinary speech and reply previews use the click-through annotation canvas; editor, policy and confirmation surfaces remain inherited controls. Windows hardware takeover, double-Escape and sensitive-boundary behavior come from DeskDive; see [upstream architecture](docs/architecture.md).
 
-On this source branch, the optional [foreground-window Frame Tap](docs/configuration.md#privacy-boundaries-surface-frame-tap-events-companion-and-voice-output) streams fresh Windows Graphics Capture frames from one allowlisted foreground app to an authenticated local subscriber. It is off by default and never substitutes monitor pixels or follows another app after losing the window pin. It does not feed pixels to the Jev selector. The earlier downloadable preview does not include this change.
+On this source branch, the optional [foreground-window Frame Tap](docs/configuration.md#privacy-boundaries-surface-frame-tap-events-companion-and-voice-output) uses fresh Windows Graphics Capture frames from one allowlisted foreground app for an authenticated local subscriber. It is off by default, verifies native HUD exclusion without using a monitor capture to seed the guard, and never substitutes monitor pixels or follows another app after losing the window pin. It does not feed pixels to the Jev selector. Local WGC and transport tests exercise parts of this path; a live production frame-delivery run is a separate gate.
 
 ## Text-only drafting
 

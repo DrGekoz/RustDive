@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Let the opt-in Windows foreground-window tap positively verify native HUD exclusion on a fresh daemon without hiding the HUD or taking a monitor screenshot. If the visible HUD and native exclusion cannot be proved, the tap still refuses.
 - Forked DeskDive directly at `68349a83f7df0d822dd96dd9ac20d9a7d2ed553c`; retained its native CLI, HUD, desktop backends, action ownership, and license.
 - Added RustDive Windows branding, a blood-drop keycap executable icon, and a compact indicator with transient annotation captions.
 - Added a Windows background-click fallback using the CUA Driver and bounded loopback SystemOne choice. Only a current native target miss can enter this route; it does not retry uncertain input.
