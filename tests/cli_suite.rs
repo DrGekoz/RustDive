@@ -5587,6 +5587,10 @@ fn retired_uplink_command_is_absent_from_the_cli() {
 fn installer_mirrors_and_line_sensitive_fixtures_keep_lf() {
     let installer = include_bytes!("../scripts/install.ps1");
     assert_eq!(installer, include_bytes!("../site/install.ps1"));
+    assert_eq!(
+        include_bytes!("../scripts/install.sh"),
+        include_bytes!("../site/install.sh")
+    );
     for bytes in [
         installer.as_slice(),
         include_bytes!("../scripts/install.sh").as_slice(),
@@ -5606,19 +5610,27 @@ fn relative_install_directory_uses_the_powershell_location() {
 $ErrorActionPreference = 'Stop'
 $original = [Environment]::CurrentDirectory
 Set-Location (New-Item -ItemType Directory -Path 'caller')
-$env:DESKDIVE_INSTALL_DIR = 'relative bin'
-$asset = 'deskdive-x86_64-pc-windows-msvc.zip'
+$env:RUSTDIVE_INSTALL_DIR = 'relative bin'
+$env:DESKDIVE_INSTALL_DIR = 'must-not-touch'
+$env:DESKDIVE_BASE_URL = 'https://example.invalid/not-rustdive'
+Remove-Item Env:RUSTDIVE_BASE_URL, Env:RUSTDIVE_VERSION -ErrorAction SilentlyContinue
+$asset = 'rustdive-x86_64-pc-windows-msvc.zip'
 $source = New-Item -ItemType Directory -Path 'payload'
-Set-Content -LiteralPath (Join-Path $source.FullName 'deskdive.exe') -Value 'fixture'
+Set-Content -LiteralPath (Join-Path $source.FullName 'RustDive.exe') -Value 'fork fixture'
 Compress-Archive -Path (Join-Path $source.FullName '*') -DestinationPath $asset
 $hash = (Get-FileHash $asset -Algorithm SHA256).Hash
 Set-Content -Path SHA256SUMS -Value "$hash  $asset"
 function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile) {
+    $leaf = Split-Path -Leaf $Uri
+    if ($leaf -notin @($asset, 'SHA256SUMS') -or $Uri -cne "https://github.com/DrGekoz/RustDive/releases/latest/download/$leaf") {
+        throw "Unexpected download route: $Uri"
+    }
     Copy-Item -LiteralPath (Split-Path -Leaf $Uri) -Destination $OutFile
 }
 & $env:INSTALLER
-if (!(Test-Path -LiteralPath 'relative bin\deskdive.exe')) { throw 'missing install' }
+if ((Get-Content -Raw -LiteralPath 'relative bin\RustDive.exe').Trim() -ne 'fork fixture') { throw 'missing install' }
 if (Test-Path -LiteralPath (Join-Path $original 'relative bin')) { throw 'used process directory' }
+if (Test-Path -LiteralPath 'must-not-touch') { throw 'used the inherited DeskDive install directory' }
 "#;
     for mirror in ["scripts", "site"] {
         let dir = root.path().join(mirror);

@@ -6,6 +6,10 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      windows_preview:
+        description: Build and smoke-test an unsigned Windows x64 ZIP without publishing a Release
+        type: boolean
+        default: false
       signing_policy:
         description: SignPath signing policy for a Windows test-signing run (does not publish a Release)
         type: choice
@@ -20,7 +24,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.target }}
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && vars.RUSTDIVE_RELEASE_ENABLED == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -30,20 +34,20 @@ jobs:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             features: --features wayland
-            archive: deskdive-x86_64-unknown-linux-gnu.tar.gz
+            archive: rustdive-x86_64-unknown-linux-gnu.tar.gz
             bin: deskdive
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             features: --features wayland
-            archive: deskdive-aarch64-unknown-linux-gnu.tar.gz
+            archive: rustdive-aarch64-unknown-linux-gnu.tar.gz
             bin: deskdive
           - os: macos-latest
             target: aarch64-apple-darwin
-            archive: deskdive-aarch64-apple-darwin.tar.gz
+            archive: rustdive-aarch64-apple-darwin.tar.gz
             bin: deskdive
           - os: macos-latest
             target: x86_64-apple-darwin
-            archive: deskdive-x86_64-apple-darwin.tar.gz
+            archive: rustdive-x86_64-apple-darwin.tar.gz
             bin: deskdive
 
     steps:
@@ -76,8 +80,8 @@ jobs:
       - name: Package Unix archive
         run: |
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
-          tar -czf "${{ matrix.archive }}" LICENSE-MIT LICENSE-APACHE NOTICE THIRD_PARTY_LICENSES -C dist "${{ matrix.bin }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" dist/rustdive
+          tar -czf "${{ matrix.archive }}" LICENSE-MIT LICENSE-APACHE NOTICE THIRD_PARTY_LICENSES -C dist rustdive
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -86,25 +90,27 @@ jobs:
 
   build-windows:
     name: Build x86_64-pc-windows-msvc
+    if: (github.event_name == 'push' && vars.RUSTDIVE_RELEASE_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.windows_preview || vars.SIGNPATH_RELEASE_ENABLED == 'true'))
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
     env:
       SIGNPATH_POLICY: ${{ github.event_name == 'workflow_dispatch' && inputs.signing_policy || 'release-signing' }}
+      SIGN_WINDOWS: ${{ !inputs.windows_preview && vars.SIGNPATH_RELEASE_ENABLED == 'true' }}
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
       # No build cache on the Windows signing job for clean reproducible origin-verified builds.
+      - name: Install the pinned Windows toolchain
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
       - name: Build release binary
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+        run: cargo +1.100.1-x86_64-pc-windows-msvc build --release --locked --features parakeet --target x86_64-pc-windows-msvc --bin deskdive
 
       - name: Verify unpacked binary size (<= 25 MiB)
         shell: pwsh
@@ -117,7 +123,8 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $meta = cargo +1.100.1-x86_64-pc-windows-msvc metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed' }
           $pkgVersion = ($meta.packages | Where-Object { $_.name -eq "deskdive" }).version
           if ($pkgVersion -notmatch '^\d+\.\d+\.\d+$') {
             throw "Unexpected package version: $pkgVersion"
@@ -128,15 +135,15 @@ jobs:
           $winVersion = "$pkgVersion.0"
           $vi = (Get-Item "target/x86_64-pc-windows-msvc/release/deskdive.exe").VersionInfo
           Write-Host "PE metadata: ProductName='$($vi.ProductName)' OriginalFilename='$($vi.OriginalFilename)' ProductVersion='$($vi.ProductVersion)' FileVersion='$($vi.FileVersion)'"
-          if ($vi.ProductName -ne "DeskDive") { throw "Unexpected ProductName: $($vi.ProductName)" }
-          if ($vi.OriginalFilename -ne "deskdive.exe") { throw "Unexpected OriginalFilename: $($vi.OriginalFilename)" }
+          if ($vi.ProductName -cne "RustDive") { throw "Unexpected ProductName: $($vi.ProductName)" }
+          if ($vi.OriginalFilename -cne "RustDive.exe") { throw "Unexpected OriginalFilename: $($vi.OriginalFilename)" }
           if ($vi.ProductVersion -ne $winVersion) { throw "Unexpected ProductVersion: $($vi.ProductVersion) (expected $winVersion)" }
           if ($vi.FileVersion -ne $winVersion) { throw "Unexpected FileVersion: $($vi.FileVersion) (expected $winVersion)" }
           "win_version=$winVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Upload unsigned Windows binary for SignPath
         id: upload-unsigned
-        if: github.event_name == 'workflow_dispatch' || vars.SIGNPATH_RELEASE_ENABLED == 'true'
+        if: env.SIGN_WINDOWS == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-x86_64-pc-windows-msvc
@@ -146,12 +153,12 @@ jobs:
 
       - name: Sign Windows binary with SignPath
         id: signpath
-        if: github.event_name == 'workflow_dispatch' || vars.SIGNPATH_RELEASE_ENABLED == 'true'
+        if: env.SIGN_WINDOWS == 'true'
         uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: "6767de92-cf42-42d3-863a-b35697fd0e1c"
-          project-slug: "DeskDive"
+          organization-id: ${{ vars.RUSTDIVE_SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.RUSTDIVE_SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
           artifact-configuration-slug: "initial"
           github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
@@ -162,7 +169,7 @@ jobs:
             version: "${{ steps.version.outputs.win_version }}"
 
       - name: Verify Authenticode signature
-        if: github.event_name == 'workflow_dispatch' || vars.SIGNPATH_RELEASE_ENABLED == 'true'
+        if: env.SIGN_WINDOWS == 'true'
         shell: pwsh
         run: |
           if (-not (Test-Path "signed/deskdive.exe")) {
@@ -186,7 +193,7 @@ jobs:
           }
 
       - name: Verify signed binary size (<= 25 MiB)
-        if: github.event_name == 'workflow_dispatch' || vars.SIGNPATH_RELEASE_ENABLED == 'true'
+        if: env.SIGN_WINDOWS == 'true'
         shell: pwsh
         run: |
           $bytes = (Get-Item "signed/deskdive.exe").Length
@@ -195,34 +202,72 @@ jobs:
 
       - name: Package Windows archive
         shell: pwsh
-        env:
-          SIGNPATH_RELEASE_ENABLED: ${{ vars.SIGNPATH_RELEASE_ENABLED }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $useSigned = ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') -or ($env:SIGNPATH_RELEASE_ENABLED -eq 'true')
+          $useSigned = $env:SIGN_WINDOWS -eq 'true'
           if ($useSigned) {
             if (-not (Test-Path "signed/deskdive.exe")) {
               throw "Expected signed/deskdive.exe when signing is enabled"
             }
-            Copy-Item "signed/deskdive.exe" "dist/deskdive.exe"
+            Copy-Item "signed/deskdive.exe" "dist/RustDive.exe"
           } else {
             $unsignedPath = "target/x86_64-pc-windows-msvc/release/deskdive.exe"
             $bytes = (Get-Item $unsignedPath).Length
             Write-Host "Unsigned x86_64-pc-windows-msvc binary: $bytes B (limit 26214400 B)"
             if ($bytes -gt 26214400) { exit 1 }
-            Copy-Item $unsignedPath "dist/deskdive.exe"
+            Copy-Item $unsignedPath "dist/RustDive.exe"
           }
-          Compress-Archive -Path "dist/deskdive.exe", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "THIRD_PARTY_LICENSES" -DestinationPath "deskdive-x86_64-pc-windows-msvc.zip"
+          Compress-Archive -Path "dist/RustDive.exe", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "THIRD_PARTY_LICENSES" -DestinationPath "rustdive-x86_64-pc-windows-msvc.zip"
+
+      - name: Verify the unpacked binary and its MCP command without desktop input
+        shell: pwsh
+        env:
+          EXPECTED_PE_VERSION: ${{ steps.version.outputs.win_version }}
+        run: |
+          $zip = 'rustdive-x86_64-pc-windows-msvc.zip'
+          $unpacked = Join-Path $env:RUNNER_TEMP 'rustdive-package-check'
+          Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+          $exe = Join-Path $unpacked 'RustDive.exe'
+          $expectedFiles = @('LICENSE-APACHE', 'LICENSE-MIT', 'NOTICE', 'RustDive.exe', 'THIRD_PARTY_LICENSES')
+          $members = @(Get-ChildItem -LiteralPath $unpacked -Name)
+          if ($members.Count -ne $expectedFiles.Count -or (Compare-Object $expectedFiles $members -CaseSensitive)) { throw 'Unexpected Windows ZIP members' }
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne (Get-FileHash -LiteralPath 'dist/RustDive.exe' -Algorithm SHA256).Hash) { throw 'Packaged binary hash differs from staged binary' }
+          $expectedVersion = 'rustdive ' + ($env:EXPECTED_PE_VERSION -replace '\.0$', '')
+          $version = & $exe --version
+          if ($LASTEXITCODE -ne 0 -or "$version" -cne $expectedVersion) { throw "Expected $expectedVersion, got $version" }
+          $configText = & $exe mcp --print-config --headless
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged MCP configuration probe failed' }
+          $mcp = ($configText -join "`n" | ConvertFrom-Json).mcp.servers.deskdive
+          $mcpExe = $mcp.command[0]
+          if ($mcpExe.StartsWith('\\?\')) { $mcpExe = $mcpExe.Substring(4) }
+          if ($mcp.type -ne 'local' -or $mcpExe -ne $exe -or $mcp.command.Count -ne 3 -or $mcp.command[1] -cne 'mcp' -or $mcp.command[2] -cne '--headless') { throw 'Packaged MCP command did not bind the unpacked executable' }
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$zipHash  $zip" | Set-Content -LiteralPath SHA256SUMS -Encoding ascii
+          [ordered]@{source=$env:GITHUB_SHA; version="$version"; windows_arch='x64'; signed=($env:SIGN_WINDOWS -eq 'true'); archive_sha256=$zipHash; exe_sha256=$hash; exe_bytes=(Get-Item -LiteralPath $exe).Length; mcp_uses_unpacked_exe=$true} | ConvertTo-Json | Set-Content -LiteralPath rustdive-package-verification.json -Encoding utf8
+
+      - name: Upload only the verified unsigned preview and checksums
+        if: github.event_name == 'workflow_dispatch' && inputs.windows_preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rustdive-windows-x64-preview
+          path: |
+            rustdive-x86_64-pc-windows-msvc.zip
+            SHA256SUMS
+            rustdive-package-verification.json
+          if-no-files-found: error
+          retention-days: 14
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'push' || !inputs.windows_preview
         with:
           name: ${{ github.event_name == 'workflow_dispatch' && 'test-signed-x86_64-pc-windows-msvc' || 'release-x86_64-pc-windows-msvc' }}
-          path: deskdive-x86_64-pc-windows-msvc.zip
+          path: rustdive-x86_64-pc-windows-msvc.zip
           retention-days: ${{ github.event_name == 'workflow_dispatch' && 7 || 90 }}
 
   publish:
     needs: [build, build-windows]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && vars.RUSTDIVE_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -239,20 +284,21 @@ jobs:
       - name: Compute SHA256SUMS
         run: |
           cd artifacts
-          sha256sum deskdive-* > SHA256SUMS
+          sha256sum rustdive-* > SHA256SUMS
 
       - name: Generate build provenance attestations
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            artifacts/deskdive-*
+            artifacts/rustdive-*
             artifacts/SHA256SUMS
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: ${{ github.ref_name }}
           files: |
-            artifacts/deskdive-*
+            artifacts/rustdive-*
             artifacts/SHA256SUMS
           generate_release_notes: true
           prerelease: false

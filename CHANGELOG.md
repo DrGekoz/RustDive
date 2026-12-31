@@ -15,5 +15,6 @@
 - Added an explicit-pipe mode to the draft benchmark and published the independently checked pass counts and missing diagnostic identifiers.
 - Defined the 100 real-application acceptance cases and added an evidence gate that refuses timed results until every case is accepted. Added a Windows input-desktop capability check; it is not a task run.
 - Explicitly opted the CUA Driver child out of telemetry and isolated Windows smoke runs from the active profile. Added a manual hosted-owner routing smoke path.
+- Namespaced distribution assets and installer overrides to RustDive while preserving the internal Cargo and MCP names. Added an unsigned Windows preview build that verifies the version and MCP command from the unpacked executable without publishing a release.
 
 For releases before the fork, see [DeskDive upstream](https://github.com/lymvista/DeskDive/releases).

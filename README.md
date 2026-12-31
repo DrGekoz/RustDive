@@ -32,6 +32,8 @@ cargo build --locked --features parakeet --bins
 
 The Parakeet route uses local CPU inference. Two recognized words can start one cancellable, read-only preview capture while listening. The partial transcript cannot authorize input. A complete utterance still goes through DeskDive's normal owner and policy. See [Windows setup](docs/windows.md) for inherited OS requirements.
 
+To build an unsigned x64 ZIP from a branch in this fork, dispatch `release.yml` with `windows_preview=true`. The job builds with Parakeet, verifies the extracted `RustDive.exe` and uploads the ZIP and checksums as a workflow artifact, not a GitHub Release. Release installers target this fork, use the `RUSTDIVE_*` overrides, and do not replace DeskDive's binary. Use the source build or the explicitly labeled preview while full desktop acceptance is open.
+
 ## Control path
 
 ```text
