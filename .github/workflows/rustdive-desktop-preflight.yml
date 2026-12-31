@@ -23,12 +23,18 @@ name: RustDive desktop host preflight
         type: boolean
         required: true
         default: false
+      windows11_preflight:
+        description: "Qualify a Windows 11 ARM64 console desktop without capture or input"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows-host:
+    if: ${{ !inputs.windows11_preflight || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench }}
     runs-on: windows-2022
     timeout-minutes: 25
     defaults:
@@ -124,3 +130,23 @@ jobs:
             ${{ runner.temp }}/rustdive-edge-rd089-*/witness.json
           if-no-files-found: warn
           retention-days: 7
+  windows11-arm-preflight:
+    if: inputs.windows11_preflight
+    runs-on: windows-11-arm
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
+        with:
+          persist-credentials: false
+      - name: Require actual Windows 11 client ARM64 on the hosted runner
+        run: >-
+          python -I -B -c "import json,os,platform,sys; v=sys.getwindowsversion(); arch=platform.machine();
+          print(json.dumps(dict(windows_build=v.build, product_type=v.product_type, machine=arch,
+          runner_arch=os.environ.get('RUNNER_ARCH'), image_os=os.environ.get('ImageOS'))));
+          assert v.product_type==1 and v.build>=22000 and arch.upper()=='ARM64' and
+          os.environ.get('RUNNER_ARCH')=='ARM64' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'"
+      - name: Verify foreground for the exact owned Windows 11 fixture without input
+        run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
