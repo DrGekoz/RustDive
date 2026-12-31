@@ -821,11 +821,13 @@ impl<S: Surfaces> Hud<S> {
                     || self.layout.is_none()
                     || self.shared.notice_hidden.load(Ordering::Acquire)
                 {
+                    tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:hud_visibility_or_layout");
                     return Err(OverlayError::sharing_unavailable());
                 }
                 let strategy = self.windows.capture_strategy()?;
                 self.record_strategy(strategy);
                 if strategy != CaptureStrategy::Native {
+                    tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:hud_native_exclusion_unavailable");
                     return Err(OverlayError::sharing_unavailable());
                 }
                 Ok(())

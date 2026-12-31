@@ -23,13 +23,20 @@ struct Pin {
 
 impl Pin {
     fn read(desktop: &Win32Desktop) -> Option<Self> {
-        let _dpi = PhysicalPixels::enter().ok()?;
+        Self::inspect(desktop).ok()
+    }
+
+    fn inspect(desktop: &Win32Desktop) -> Result<Self, &'static str> {
+        let _dpi = PhysicalPixels::enter().map_err(|_| "pin_dpi_unavailable")?;
         let revision = desktop.visibility_revision();
-        let (hwnd, identity) = focus::foreground_identity()?;
-        let app = identity.app.as_deref()?;
-        let pid = identity.process_id?;
-        identity.lifetime.as_ref()?;
-        let class = window_class(hwnd)?;
+        let (hwnd, identity) = focus::foreground_identity().ok_or("pin_foreground_unavailable")?;
+        let app = identity.app.as_deref().ok_or("pin_app_unavailable")?;
+        let pid = identity.process_id.ok_or("pin_pid_unavailable")?;
+        identity
+            .lifetime
+            .as_ref()
+            .ok_or("pin_lifetime_unavailable")?;
+        let class = window_class(hwnd).ok_or("pin_class_unavailable")?;
         let policy = desktop.core.privacy();
         let surface = WindowSurface::from_window_class(Some(app), Some(&class));
         if pid == std::process::id()
@@ -39,7 +46,7 @@ impl Pin {
             || ObservationAllowlist(&policy).check(Some(app), Some(&class), surface)
                 != VisibilityOutcome::Allowed
         {
-            return None;
+            return Err("pin_not_allowlisted");
         }
         let mut affinity = u32::MAX;
         if unsafe {
@@ -47,18 +54,19 @@ impl Pin {
                 || GetWindowDisplayAffinity(hwnd, &mut affinity) == 0
                 || affinity != WDA_NONE
         } {
-            return None;
+            return Err("pin_affinity_or_iconic");
         }
-        let bounds = focus::visible_frame_bounds(&identity.id)?;
+        let bounds =
+            focus::visible_frame_bounds(&identity.id).ok_or("pin_dwm_bounds_unavailable")?;
         if bounds.width > MAX_NATIVE_EDGE
             || bounds.height > MAX_NATIVE_EDGE
             || bounds.width.saturating_mul(bounds.height) > 8192 * 4320
             || revision != desktop.visibility_revision()
             || unsafe { GetForegroundWindow() } != hwnd
         {
-            return None;
+            return Err("pin_geometry_or_focus_changed");
         }
-        Some(Self {
+        Ok(Self {
             identity,
             bounds,
             revision,
@@ -140,7 +148,10 @@ impl ForegroundWindowFeed for Feed {
 
 pub(super) fn open(desktop: &Win32Desktop) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
     let desktop = desktop.clone();
-    let pin = Arc::new(Pin::read(&desktop).ok_or(DesktopError::Cancelled)?);
+    let pin = Arc::new(Pin::inspect(&desktop).map_err(|stage| {
+        tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:{stage}");
+        DesktopError::Cancelled
+    })?);
     let (tx, rx) = mpsc::sync_channel::<oneshot::Sender<Sample>>(1);
     let cancel = CancellationToken::new();
     let (worker, expected, lease) = (desktop.clone(), pin.clone(), cancel.clone());

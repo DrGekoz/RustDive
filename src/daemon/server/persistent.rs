@@ -25,6 +25,11 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+fn tap_gate(stage: &'static str) {
+    // Only stable stage names: never log window identities, text, or pixels.
+    tracing::debug!(target: "rustdive::frame_tap", "rd_tap_gate:{stage}");
+}
+
 impl DaemonServer {
     pub(crate) fn tap_enabled(&self) -> bool {
         self.0.frame_tap.enabled && self.0.desktop.is_some()
@@ -51,6 +56,11 @@ impl DaemonServer {
             .control()
             .connect_local(scope)
             .await
+            .inspect_err(|_| {
+                if scope == ConnectionScope::FrameTap {
+                    tap_gate("local_admission");
+                }
+            })
             .map_err(io::Error::other)?;
         let id = connection.binding().connection_id;
         let result = match scope {
@@ -137,6 +147,7 @@ impl DaemonServer {
     ) -> io::Result<TapEvidence> {
         let overlay = &self.0.overlay;
         if *handoff.borrow() {
+            tap_gate("handoff_active");
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let clear = if let Some(window) = window {
@@ -154,14 +165,18 @@ impl DaemonServer {
                 Ok(Ok(TextEntryEvidence::Clear))
             )
         };
-        if !clear
-            || !desktop.capabilities().capture_exclusion
+        if !clear {
+            tap_gate("entry_not_clear");
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if !desktop.capabilities().capture_exclusion
             || !overlay.is_visible_surface()
             || !overlay
                 .hud_diagnostics()
                 .is_some_and(keeps_indicator_visible)
             || overlay.active_trusted().is_some()
         {
+            tap_gate("hud_evidence_missing");
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         // A window WGC item cannot contain overlapping desktop windows. Its
@@ -169,10 +184,14 @@ impl DaemonServer {
         // The inherited monitor path still checks the whole desktop source.
         let coverage = match window {
             Some(window) if window.bounds() == source && window.current() => CheckResult::Matched,
-            Some(_) => return Err(io::ErrorKind::PermissionDenied.into()),
+            Some(_) => {
+                tap_gate("pin_changed");
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             None => desktop.check_app_exclusion(source, &self.0.privacy.excluded_apps),
         };
         if coverage != CheckResult::Matched || handoff.has_changed().unwrap_or(true) {
+            tap_gate("coverage_changed");
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(TapEvidence::check(
@@ -191,6 +210,7 @@ impl DaemonServer {
         mut handoff: watch::Receiver<bool>,
     ) -> io::Result<()> {
         if *handoff.borrow_and_update() {
+            tap_gate("handoff_at_subscribe");
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let desktop = self
@@ -209,11 +229,14 @@ impl DaemonServer {
                 crate::subprocess::STATELESS_TIMEOUT,
                 overlay.verify_window_frame_tap(),
             )
-            .await?
+            .await
+            .inspect_err(|_| tap_gate("hud_verify_timeout"))?
+            .inspect_err(|_| tap_gate("hud_verify_refused"))
             .map_err(io::Error::other)?;
             Some(
                 desktop
                     .open_foreground_window_feed()
+                    .inspect_err(|_| tap_gate("window_open_refused"))
                     .map_err(io::Error::other)?,
             )
         } else {
@@ -252,7 +275,9 @@ impl DaemonServer {
                     result = async {
                         self.tap_evidence(desktop, bounds, &handoff, Some(&**window)).await?;
                         timeout(Duration::from_secs(1), window.next_frame())
-                            .await?.map_err(io::Error::other)
+                            .await.inspect_err(|_| tap_gate("wgc_timeout"))?
+                            .inspect_err(|_| tap_gate("wgc_refused"))
+                            .map_err(io::Error::other)
                     } => result?,
                 };
                 let Some(image) = sample else {
@@ -298,6 +323,7 @@ impl DaemonServer {
                 (observation.bounds, observation.frame)
             };
             if !connection.accepts(binding) || desktop.binding().reference != binding.surface {
+                tap_gate("binding_changed");
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             let window = window.as_deref();
@@ -314,10 +340,12 @@ impl DaemonServer {
                     overlay
                         .set_frame_tap(FrameTapState::Sharing)
                         .await
+                        .inspect_err(|_| tap_gate("sharing_indicator_refused"))
                         .map_err(io::Error::other)?;
                     self.control()
                         .tap_sharing(binding.connection_id)
                         .await
+                        .inspect_err(|_| tap_gate("sharing_owner_refused"))
                         .map_err(io::Error::other)?;
                 }
                 sequence += 1;
@@ -373,7 +401,7 @@ impl DaemonServer {
                 biased;
                 _ = &mut stopped => return Ok(()),
                 result = send => {
-                    if let Some(ack) = result? { pacer.feedback(ack); }
+                    if let Some(ack) = result.inspect_err(|_| tap_gate("delivery_failed"))? { pacer.feedback(ack); }
                 }
             }
         }

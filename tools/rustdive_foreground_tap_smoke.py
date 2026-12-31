@@ -173,7 +173,15 @@ foreground_window = true
 max_fps = 15
 ''', encoding='ascii')
         receipt['phase'] = 'daemon_idle_and_hud'
-        child = SMOKE['Child'](stack, [str(exe), '--config', str(config), 'daemon', 'run'], env)
+        child = SMOKE['Child'](stack, [str(exe), '--config', str(config), 'daemon', 'run'],
+                               env | {'RUST_LOG': 'warn,rustdive::frame_tap=debug'})
+
+        def save_gate_receipts():
+            # Use only the bounded stage token, never raw stderr or identifiers.
+            receipt['refusal_stages'] = [match[1] for line in child.err
+                                         if (match := re.search(r'rd_tap_gate:([a-z_]{1,48})\b', line))][:16]
+
+        stack.callback(save_gate_receipts)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             REQUIRE(child.proc.poll() is None, 'daemon exited before readiness')
