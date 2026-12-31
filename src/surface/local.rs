@@ -312,6 +312,15 @@ impl<S> Drop for TapStream<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> TapStream<S> {
+    /// Poll only when no frame is awaiting an ACK. A static source can
+    /// otherwise keep its native capture alive after the subscriber closes.
+    pub(crate) async fn idle_disconnect(&mut self) -> io::Result<()> {
+        match self.stream.read(&mut [0]).await? {
+            0 => Ok(()),
+            _ => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+
     /// The producer calls notify_one after enqueue. Sample evidence only when
     /// ready to send and observe EOF even while the desktop is idle.
     pub async fn run(

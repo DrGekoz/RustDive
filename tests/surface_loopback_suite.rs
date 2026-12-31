@@ -782,6 +782,8 @@ host_gates!(real: [
     gate_29_live_tap_revoked_on_pause_or_evidence_loss,
     #[cfg(windows)]
     foreground_tap_ipc_revokes_stalled_delivery_without_monitor_fallback,
+    #[cfg(windows)]
+    foreground_tap_retires_when_idle_subscriber_disconnects,
     gate_30_blocked_semantic_snapshot_does_not_delay_release,
     #[cfg(unix)]
     gate_30_descendant_pipe_isolated,
@@ -3700,6 +3702,43 @@ async fn foreground_tap_ipc_revokes_stalled_delivery_without_monitor_fallback(pa
         matches!(closed, Ok(0) | Err(_)),
         "unsupported window capture leaked monitor pixels"
     );
+    rig.close().await;
+}
+
+#[cfg(windows)]
+async fn foreground_tap_retires_when_idle_subscriber_disconnects(path: Path) {
+    use deskdive::{overlay::FrameTapState, surface::ConnectionScope};
+    use std::sync::atomic::AtomicBool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let current = Arc::new(AtomicBool::new(true));
+    let (rig, _, _) = tap_rig_mode(path, true, Some(current.clone())).await;
+    let mut tap = fixtures::tap::connect(rig.client.endpoint(), ConnectionScope::FrameTap).await;
+    for _ in 0..2 {
+        let mut channel = FrameChannel::new(FrameBudget::default());
+        channel.decode(&read_tap_record(&mut tap).await).unwrap();
+        let frame = channel.take_next().unwrap().unwrap();
+        let ack = rmp_serde::to_vec_named(&FrameAck::Delivered(frame.metadata.frame)).unwrap();
+        tap.write_u32(ack.len() as u32).await.unwrap();
+        tap.write_all(&ack).await.unwrap();
+    }
+    assert!(
+        timeout(Duration::from_millis(150), tap.read_u8())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        *rig.tap_hud.as_ref().unwrap().state.lock().unwrap(),
+        FrameTapState::Sharing
+    );
+    drop(tap);
+    timeout(
+        Duration::from_millis(500),
+        until(|| *rig.tap_hud.as_ref().unwrap().state.lock().unwrap() == FrameTapState::Revoked),
+    )
+    .await
+    .expect("idle window kept sharing after socket closed");
+    assert!(current.load(Ordering::SeqCst));
     rig.close().await;
 }
 

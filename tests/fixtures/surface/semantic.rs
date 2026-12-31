@@ -169,7 +169,11 @@ impl deskdive::desktop::ForegroundWindowFeed for PinnedFrames {
             if !self.current() {
                 return Err(DesktopError::Cancelled);
             }
-            self.1 = self.1.wrapping_add(1);
+            if self.1 == 2 {
+                // After two paints the test window is static.
+                return Ok(None);
+            }
+            self.1 += 1;
             Ok(Some(image::RgbaImage::from_pixel(
                 2,
                 1,
