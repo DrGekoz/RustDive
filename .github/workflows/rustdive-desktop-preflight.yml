@@ -53,13 +53,18 @@ name: RustDive desktop host preflight
         type: boolean
         required: true
         default: false
+      terminal_pane:
+        description: "Read an owned Windows Terminal pane on Server 2022 without input (preflight only)"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows-host:
-    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.edge_draft || inputs.owner_bench || inputs.owner_safety || inputs.edge_tabs || inputs.owner_preview_bench }}
+    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form && !inputs.terminal_pane) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.edge_draft || inputs.owner_bench || inputs.owner_safety || inputs.edge_tabs || inputs.owner_preview_bench }}
     runs-on: windows-2022
     timeout-minutes: 25
     permissions:
@@ -245,6 +250,47 @@ jobs:
           path: |
             ${{ runner.temp }}/rustdive-edge-rd086-*/execution.json
             ${{ runner.temp }}/rustdive-edge-rd086-*/witness.json
+          if-no-files-found: warn
+          retention-days: 14
+  terminal-pane-read:
+    if: inputs.terminal_pane
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
+        with:
+          persist-credentials: false
+      - name: Test the read-only admission and correct runner gate
+        shell: cmd
+        run: python -I -B -m unittest discover -s tools -p test_rustdive_terminal_pane.py
+      - name: Unpack exact Microsoft Windows Terminal and verify executable signature
+        shell: pwsh
+        env:
+          TERMINAL_URL: https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.WindowsTerminal_1.25.3551.0_x64.zip
+          TERMINAL_ZIP_SHA256: 46ec9ce3b2a5ab413bd16136302b8213fd56a2ea7d5f94a9f6a3866ff31ede52
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'terminal-portable.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'terminal-portable'
+          Invoke-WebRequest -Uri $env:TERMINAL_URL -OutFile $zip -TimeoutSec 40
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $env:TERMINAL_ZIP_SHA256) { throw 'Wrong portable Terminal archive' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $entry = @(Get-ChildItem -LiteralPath $dir -Filter WindowsTerminal.exe -File -Recurse)
+          if ($entry.Count -ne 1) { throw 'Expected exactly one WindowsTerminal.exe' }
+          $sig = Get-AuthenticodeSignature -LiteralPath $entry[0].FullName
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') { throw 'Unverified Microsoft executable' }
+          if ($entry[0].VersionInfo.FileVersion -ne '1.25.3551.0') { throw 'Wrong Terminal file version' }
+          $portable = Join-Path $entry[0].DirectoryName '.portable'
+          if (!(Test-Path -LiteralPath $portable -PathType Leaf)) { New-Item -ItemType File -Path $portable | Out-Null }
+          "RUSTDIVE_TEST_TERMINAL=$($entry[0].FullName)" >> $env:GITHUB_ENV
+      - name: Observe visible text in the exact owned Terminal pane without input
+        shell: cmd
+        run: python -I -B tools/rustdive_terminal_pane.py --terminal "%RUSTDIVE_TEST_TERMINAL%" --scratch "%RUNNER_TEMP%"
+      - name: Keep only the redacted pane receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-windows-terminal-pane-preflight
+          path: ${{ runner.temp }}/rustdive-terminal-pane-preflight.json
           if-no-files-found: warn
           retention-days: 14
   windows11-arm-preflight:

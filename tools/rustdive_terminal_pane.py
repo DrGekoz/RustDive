@@ -1,0 +1,225 @@
+"""Read-only Windows Terminal pane preflight on a disposable hosted desktop.
+
+There is no keyboard, clipboard, mouse, activation, or product input path in
+this pilot. It tests a real Terminal UIA read, not actual Pi or draft staging.
+"""
+import argparse
+import ctypes as c
+from ctypes import wintypes as w
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+
+
+HERE = Path(__file__).resolve().parent
+FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+         'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64', 'ImageOS': 'win22'}
+BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
+
+
+def qualifies_runner(env, windows_build, product_type, platform):
+    return (platform == 'win32' and windows_build == 20348 and product_type == 3
+            and all(env.get(k) == v for k, v in FLAGS.items()))
+
+
+def admit_observation(seen):
+    return (isinstance(seen, dict) and set(seen) == BOOLEAN | {'matches', 'focused_matches'}
+            and all(seen[k] is True for k in BOOLEAN)
+            and all(type(seen[k]) is int and seen[k] == 1 for k in ('matches', 'focused_matches')))
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def source(directory):
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    kernel.GetStdHandle.argtypes = [w.DWORD]
+    kernel.GetStdHandle.restype = w.HANDLE
+    kernel.GetConsoleMode.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]
+    kernel.GetConsoleMode.restype = w.BOOL
+    root = directory.resolve(strict=True)
+    # This command is started directly as the child program in the pane. It sends no input.
+    require(root.name.startswith('rustdive-terminal-'), 'not an owned pane source directory')
+    nonce = root.joinpath('nonce').read_text(encoding='ascii')
+    require(re.fullmatch('[0-9a-f]{24}', nonce) is not None, 'invalid source nonce')
+    mode = w.DWORD()
+    require(bool(kernel.GetConsoleMode(kernel.GetStdHandle(-10 & 0xffffffff), c.byref(mode))), 'no console input handle')
+    require(bool(kernel.GetConsoleMode(kernel.GetStdHandle(-11 & 0xffffffff), c.byref(mode))), 'no console output handle')
+    failure = subprocess.run([sys.executable, '-I', '-B', '-c', 'raise ValueError("owned-diagnostic")'],
+                             timeout=5, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    expected = b'ValueError: owned-diagnostic'
+    require(failure.returncode == 1 and failure.stderr.splitlines()[-1] == expected, 'wrong source diagnostic')
+    # The witness must actually retrieve this line from a visible text range.
+    print(f'RUSTDIVE-TEXT-{nonce} {expected.decode("ascii")}', flush=True)
+    temporary = root / 'child-ready.tmp'
+    temporary.write_text(json.dumps({'nonce': nonce, 'pid': os.getpid(), 'console': True,
+                                      'diagnostic_sha256': hashlib.sha256(expected).hexdigest()}), encoding='ascii')
+    temporary.rename(root/'child-ready.json')
+    deadline = time.monotonic() + 65
+    while time.monotonic() < deadline and not root.joinpath('close-pane').is_file():
+        time.sleep(.10)
+
+
+def user_api():
+    usr = c.WinDLL('user32', use_last_error=True)
+    enum_proc = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    usr.EnumWindows.argtypes = [enum_proc, w.LPARAM]
+    usr.EnumWindows.restype = w.BOOL
+    usr.IsWindow.argtypes = [w.HWND]
+    usr.IsWindow.restype = w.BOOL
+    usr.IsWindowVisible.argtypes = [w.HWND]
+    usr.IsWindowVisible.restype = w.BOOL
+    usr.GetForegroundWindow.restype = w.HWND
+    usr.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+    usr.GetWindowThreadProcessId.restype = w.DWORD
+    for name in ('GetWindowTextW', 'GetClassNameW'):
+        method = getattr(usr, name)
+        method.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+        method.restype = c.c_int
+    return usr, enum_proc
+
+
+def owned_windows(usr, enum_proc, pid, nonce):
+    windows = []
+
+    @enum_proc
+    def item(handle, _context):
+        owner = w.DWORD()
+        if usr.GetWindowThreadProcessId(handle, c.byref(owner)) and owner.value == pid and usr.IsWindowVisible(handle):
+            title, kind = c.create_unicode_buffer(256), c.create_unicode_buffer(96)
+            usr.GetWindowTextW(handle, title, len(title))
+            usr.GetClassNameW(handle, kind, len(kind))
+            # Title only corroborates the HWND owner; it cannot supply observation or routing authority.
+            if kind.value == 'CASCADIA_HOSTING_WINDOW_CLASS' and re.search(r'(?<![A-Za-z0-9-])RUSTDIVE-TAB-'+nonce+r'(?![A-Za-z0-9-])', title.value):
+                windows.append((handle, title.value))
+        return True
+
+    require(usr.EnumWindows(item, 0), 'native window enumeration failed')
+    return windows
+
+
+def run(args, report):
+    version = sys.getwindowsversion()
+    require(qualifies_runner(os.environ, version.build, version.product_type, sys.platform), 'isolated hosted Server 2022 x64 required')
+    require(args.scratch.is_absolute() and args.scratch.resolve(strict=True) == Path(os.environ['RUNNER_TEMP']).resolve(strict=True),
+            'expected hosted scratch root')
+    require(args.terminal.is_absolute() and args.terminal.resolve(strict=True).is_relative_to(args.scratch.resolve())
+            and args.terminal.name == 'WindowsTerminal.exe', 'expected an absolute, hosted portable Terminal executable')
+    require(args.terminal.with_name('.portable').is_file(), 'not an isolated portable Terminal')
+    report['windows_build'] = version.build
+    report['head'] = os.environ.get('GITHUB_SHA')
+    allowed = {'SYSTEMROOT', 'WINDIR', 'PATH', 'COMSPEC', 'PATHEXT', *(key.upper() for key in FLAGS)}
+    env = {k.upper(): v for k, v in os.environ.items() if k.upper() in allowed}
+    usr, enum_proc = user_api()
+    with tempfile.TemporaryDirectory(dir=args.scratch, prefix='rustdive-terminal-') as temp:
+        root = Path(temp)
+        nonce = secrets.token_hex(12)
+        root.joinpath('nonce').write_text(nonce, encoding='ascii')
+        for key in ('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'):
+            personal = root / key.lower()
+            personal.mkdir()
+            env[key] = str(personal)
+        startup = time.monotonic()
+        p = subprocess.Popen([args.terminal, '-w', 'new', '--size', '100,25', 'new-tab', '--title', 'RUSTDIVE-TAB-'+nonce,
+                              '--suppressApplicationTitle', sys.executable, '-I', '-B', str(Path(__file__).resolve()),
+                              '--pane-source', root], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        owned = None
+        try:
+            while p.poll() is None and time.monotonic() < startup + 25:
+                candidates = owned_windows(usr, enum_proc, p.pid, nonce)
+                require(len(candidates) <= 1, 'ambiguous Terminal HWND')
+                if candidates and root.joinpath('child-ready.json').is_file():
+                    owned = candidates[0]
+                    break
+                report['bound_hwnd_seen'] |= bool(candidates)
+                time.sleep(.15)
+            report['terminal_exited_before_binding'] = p.poll()
+            report['source_started'] = root.joinpath('child-ready.json').is_file()
+            require(owned is not None, 'Terminal did not expose an owned pane and console source')
+            report['bound_hwnd_seen'] = True
+            child = json.loads(root.joinpath('child-ready.json').read_bytes())
+            require(child['nonce'] == nonce and child['console'] is True and type(child['pid']) is int
+                    and child['diagnostic_sha256'] == hashlib.sha256(b'ValueError: owned-diagnostic').hexdigest(),
+                    'independent console source receipt missing')
+            report['console_source_verified'] = True
+            report['owned_foreground_before'] = usr.GetForegroundWindow() == owned[0]
+            if not report['owned_foreground_before']:
+                report['reason'] = 'owned Terminal did not gain normal foreground; pane read remains isolated and no input is possible'
+            power = Path(env['SYSTEMROOT'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+            query = subprocess.run([str(power), '-NoProfile', '-NonInteractive', '-STA', '-File',
+                                    str(HERE/'rustdive_terminal_pane_witness.ps1'), '-NativeHandle', str(owned[0]),
+                                    '-Owner', str(p.pid), '-Expected', f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic',
+                                    '-Absent', f'RUSTDIVE-ABSENT-{nonce}'], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                   capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+            report['uia_witness_exit'] = query.returncode
+            require(query.returncode == 0 and 0 < len(query.stdout) <= 2048, 'visible range witness did not produce a receipt')
+            observed = json.loads(query.stdout)
+            require(isinstance(observed, dict) and set(observed) == BOOLEAN | {'matches', 'focused_matches'}
+                    and all(type(observed[k]) is bool for k in BOOLEAN)
+                    and all(type(observed[k]) is int and 0 <= observed[k] <= 96 for k in ('matches', 'focused_matches')),
+                    'invalid visible range witness receipt')
+            report['observed'] = observed
+            report['scoped_visible_text_proven'] = bool(observed['owner_matches'] and observed['complete'] and observed['exact_text_matches'])
+            report['owned_foreground_after'] = usr.GetForegroundWindow() == owned[0]
+            report['bound_after_observe'] = p.poll() is None and owned_windows(usr, enum_proc, p.pid, nonce) == [owned]
+            require(report['bound_after_observe'], 'owned Terminal changed identity while observing')
+            require(report['scoped_visible_text_proven'], 'visible diagnostic and negative control were not both witnessed')
+            require(report['owned_foreground_before'] and report['owned_foreground_after']
+                    and admit_observation(observed), 'read-only result; focused pane not independently bound')
+            report.pop('reason', None)
+            report['foreground_read_gate_passed'] = True
+        finally:
+            root.joinpath('close-pane').touch()
+            try:
+                p.wait(4)
+            except subprocess.TimeoutExpired:
+                p.terminate()  # Windows process handle for the exact launched instance.
+                p.wait(6)
+            report['owned_terminal_stopped'] = p.poll() is not None and (owned is None or not usr.IsWindow(owned[0]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--terminal', type=Path)
+    parser.add_argument('--scratch', type=Path)
+    parser.add_argument('--pane-source', type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.pane_source:
+        if sys.platform != 'win32' or not qualifies_runner(os.environ, sys.getwindowsversion().build,
+                                                             sys.getwindowsversion().product_type, sys.platform):
+            parser.error('disposable Server 2022 pane source only')
+        source(args.pane_source)
+        return 0
+    if args.terminal is None or args.scratch is None:
+        parser.error('provide --terminal and --scratch')
+    if sys.platform != 'win32' or not qualifies_runner(os.environ, sys.getwindowsversion().build,
+                                                       sys.getwindowsversion().product_type, sys.platform):
+        parser.error('isolated hosted Server 2022 x64 required; no local window was opened')
+    report = {'kind': 'windows-terminal-read-only-preflight', 'release_corpus_credit': 0,
+              'input_sent': False, 'bound_hwnd_seen': False, 'scoped_visible_text_proven': False,
+              'foreground_read_gate_passed': False, 'owned_terminal_stopped': False}
+    try:
+        run(args, report)
+    except ValueError as error:
+        report.setdefault('reason', str(error) if type(error) is ValueError else 'invalid child receipt')
+    except (OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        report.setdefault('reason', type(error).__name__)
+    data = json.dumps(report, indent=2)
+    with (Path(os.environ['RUNNER_TEMP'])/'rustdive-terminal-pane-preflight.json').open('x', encoding='utf-8') as out:
+        out.write(data+'\n')
+    print(data, flush=True)
+    return 0 if report['foreground_read_gate_passed'] and report['owned_terminal_stopped'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
