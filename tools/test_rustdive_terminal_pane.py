@@ -9,6 +9,10 @@ class TerminalPaneTests(unittest.TestCase):
     def test_paint_is_diagnostic_only_and_never_contains_pixels_or_text(self):
         valid = b'{"bound_before":true,"print_window":true,"bound_after":true,"positive_color":true,"negative_color":false}'
         self.assertEqual(parse_paint_receipt(valid), json.loads(valid))
+        captured = valid.replace(b'print_window', b'wgc_frame')
+        self.assertTrue(parse_paint_receipt(captured, 'wgc_frame')['positive_color'])
+        with self.assertRaisesRegex(ValueError, 'invalid paint'):
+            parse_paint_receipt(captured)
         self.assertFalse(admit_observation(parse_paint_receipt(valid)))
         for malformed in (valid.replace(b'true', b'1', 1), valid[:-1]+b',"image":"raw"}',
                           valid+b'\n'+valid, valid.replace(b'"bound_after":true', b'"bound_after":false'),

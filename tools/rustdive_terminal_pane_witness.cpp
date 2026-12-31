@@ -4,6 +4,12 @@
 #include <windows.h>
 #include <ole2.h>
 #include <uiautomation.h>
+#include <d3d11.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Graphics.Capture.h>
+#include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 #include <wrl/client.h>
 #include <cerrno>
 #include <cstdint>
@@ -209,19 +215,103 @@ static bool owns_foreground_terminal(HWND hwnd, DWORD pid, const std::wstring& t
            GetWindowDisplayAffinity(hwnd, &affinity) && affinity == WDA_NONE;
 }
 
+struct Paint {
+    bool bound_before = false, captured = false, bound_after = false, positive = false, negative = false;
+    void scan(const void* data, size_t width, size_t height, size_t row_pitch) {
+        const auto* first = static_cast<const unsigned char*>(data);
+        for (size_t y = 0; y < height; ++y) {
+            const auto* row = first + y * row_pitch;
+            int matching = 0, control = 0;
+            for (size_t x = 0; x < width; ++x) {
+                const auto* pixel = row + x * 4;
+                const bool want = pixel[0] == 239 && pixel[1] == 17 && pixel[2] == 252;
+                const bool avoid = pixel[0] == 243 && pixel[1] == 221 && pixel[2] == 19;
+                matching = want ? matching + 1 : 0;
+                control = avoid ? control + 1 : 0;
+                positive |= matching >= 32;
+                negative |= control >= 32;
+            }
+        }
+    }
+};
+
+static void wgc_paint(HWND hwnd, DWORD pid, const std::wstring& title, Paint& result) {
+    using namespace winrt::Windows::Graphics::Capture;
+    using namespace winrt::Windows::Graphics::DirectX;
+    using Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess;
+    if (!GraphicsCaptureSession::IsSupported()) return;
+    winrt::com_ptr<ID3D11Device> gpu;
+    winrt::com_ptr<ID3D11DeviceContext> context;
+    winrt::check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, gpu.put(), nullptr, context.put()));
+    winrt::com_ptr<::IInspectable> bridge;
+    winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(gpu.as<IDXGIDevice>().get(), bridge.put()));
+    auto device = bridge.as<Direct3D11::IDirect3DDevice>();
+    auto factory = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+    GraphicsCaptureItem item{nullptr};
+    if (!owns_foreground_terminal(hwnd, pid, title)) return;
+    winrt::check_hresult(factory->CreateForWindow(hwnd, winrt::guid_of<IGraphicsCaptureItem>(), winrt::put_abi(item)));
+    const auto size = item.Size();
+    if (size.Width <= 0 || size.Width > 4096 || size.Height <= 0 || size.Height > 2160) return;
+    auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
+    auto session = pool.CreateCaptureSession(item);
+    session.IsCursorCaptureEnabled(false);
+    session.StartCapture();
+    const auto expires = GetTickCount64() + 2100;
+    for (; GetTickCount64() < expires && owns_foreground_terminal(hwnd, pid, title); Sleep(16)) {
+        auto frame = pool.TryGetNextFrame();
+        if (!frame) continue;
+        const auto current = frame.ContentSize();
+        if (current.Width != size.Width || current.Height != size.Height) break;
+        auto interop = frame.Surface().as<IDirect3DDxgiInterfaceAccess>();
+        winrt::com_ptr<ID3D11Texture2D> source;
+        winrt::check_hresult(interop->GetInterface(__uuidof(ID3D11Texture2D), source.put_void()));
+        D3D11_TEXTURE2D_DESC desc{};
+        source->GetDesc(&desc);
+        if (desc.Width != static_cast<UINT>(size.Width) || desc.Height != static_cast<UINT>(size.Height) ||
+            desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.ArraySize != 1 || desc.MipLevels != 1 ||
+            desc.SampleDesc.Count != 1 || (desc.MiscFlags & (0x1000 | 0x80000))) break;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.MiscFlags = desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        winrt::com_ptr<ID3D11Texture2D> staging;
+        winrt::check_hresult(gpu->CreateTexture2D(&desc, nullptr, staging.put()));
+        if (!owns_foreground_terminal(hwnd, pid, title)) break;
+        context->CopyResource(staging.get(), source.get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        winrt::check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
+        result.bound_after = owns_foreground_terminal(hwnd, pid, title);
+        if (result.bound_after && map.pData && map.RowPitch >= 4 * desc.Width) {
+            result.captured = true;
+            result.scan(map.pData, desc.Width, desc.Height, map.RowPitch);
+        }
+        context->Unmap(staging.get(), 0);
+        break;
+    }
+    session.Close();
+    pool.Close();
+}
+
 // An independent renderer diagnostic, never an authorization or readable-text result.
 // Capture only the test HWND. Do not fall back to the screen, and never retain pixels.
-static int inspect_paint(HWND hwnd, DWORD pid, std::wstring_view expected) {
+static int inspect_paint(HWND hwnd, DWORD pid, std::wstring_view expected, bool wgc) {
     const auto prefix = std::wstring_view(L"RUSTDIVE-TEXT-");
     if (expected.size() <= prefix.size() + 24 || expected.substr(0, prefix.size()) != prefix) return 2;
     auto nonce = expected.substr(prefix.size(), 24);
     if (nonce.find_first_not_of(L"0123456789abcdef") != std::wstring_view::npos ||
         expected[prefix.size() + nonce.size()] != L' ') return 2;
     const std::wstring title = std::wstring(L"RUSTDIVE-TAB-") + std::wstring(nonce);
-    const bool before = owns_foreground_terminal(hwnd, pid, title);
-    bool printed = false, after = false, positive = false, negative = false;
+    Paint result;
+    result.bound_before = owns_foreground_terminal(hwnd, pid, title);
+    if (wgc && result.bound_before) {
+        const HRESULT initialized = RoInitialize(RO_INIT_MULTITHREADED);
+        if (SUCCEEDED(initialized)) {
+            try { wgc_paint(hwnd, pid, title, result); } catch (const winrt::hresult_error&) {}
+            RoUninitialize();
+        }
+    }
     RECT bounds{};
-    if (before && GetClientRect(hwnd, &bounds) && bounds.right > 0 && bounds.right <= 4096 &&
+    if (!wgc && result.bound_before && GetClientRect(hwnd, &bounds) && bounds.right > 0 && bounds.right <= 4096 &&
         bounds.bottom > 0 && bounds.bottom <= 2160) {
         HDC memory = CreateCompatibleDC(nullptr);
         if (memory) {
@@ -241,20 +331,11 @@ static int inspect_paint(HWND hwnd, DWORD pid, std::wstring_view expected) {
                     const auto height = static_cast<size_t>(bounds.bottom);
                     auto* pixels = static_cast<std::uint32_t*>(bits);
                     SecureZeroMemory(bits, width * height * sizeof(*pixels));
-                    printed = PrintWindow(hwnd, memory, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */) != FALSE;
+                    result.captured = PrintWindow(hwnd, memory, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */) != FALSE;
                     GdiFlush();
-                    after = owns_foreground_terminal(hwnd, pid, title);
-                    if (printed && after) {
-                        for (size_t y = 0; y < height; ++y) {
-                            int matching = 0, control = 0;
-                            for (size_t x = 0; x < width; ++x) {
-                                const auto rgb = pixels[y * width + x] & 0xffffff;
-                                matching = rgb == 0xfc11ef ? matching + 1 : 0;
-                                control = rgb == 0x13ddf3 ? control + 1 : 0;
-                                positive |= matching >= 32;
-                                negative |= control >= 32;
-                            }
-                        }
+                    result.bound_after = owns_foreground_terminal(hwnd, pid, title);
+                    if (result.captured && result.bound_after) {
+                        result.scan(pixels, width, height, width * 4);
                     }
                     SecureZeroMemory(bits, width * height * sizeof(*pixels));
                 }
@@ -264,9 +345,10 @@ static int inspect_paint(HWND hwnd, DWORD pid, std::wstring_view expected) {
             DeleteDC(memory);
         }
     }
-    std::printf("{\"bound_before\":%s,\"print_window\":%s,\"bound_after\":%s,"
+    std::printf("{\"bound_before\":%s,\"%s\":%s,\"bound_after\":%s,"
                 "\"positive_color\":%s,\"negative_color\":%s}\n",
-                flag(before), flag(printed), flag(after), flag(positive), flag(negative));
+                flag(result.bound_before), wgc ? "wgc_frame" : "print_window", flag(result.captured),
+                flag(result.bound_after), flag(result.positive), flag(result.negative));
     return 0;
 }
 
@@ -279,16 +361,17 @@ static unsigned long long unsigned_arg(const wchar_t* s) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    const bool wgc = argc == 6 && std::wstring_view(argv[5]) == L"--wgc";
     const bool paint = argc == 6 && std::wstring_view(argv[5]) == L"--paint";
-    if (argc != 5 && !paint) return 2;
+    if (argc != 5 && !paint && !wgc) return 2;
     auto handle = unsigned_arg(argv[1]);
     auto pid = unsigned_arg(argv[2]);
     std::wstring_view positive(argv[3]), negative(argv[4]);
     if (!handle || handle > (std::numeric_limits<UINT_PTR>::max)() || !pid ||
         pid > (std::numeric_limits<DWORD>::max)() || positive.empty() || negative.empty() ||
         positive.size() > 100 || negative.size() > 100 || positive == negative) return 2;
-    if (paint) return inspect_paint(reinterpret_cast<HWND>(static_cast<UINT_PTR>(handle)),
-                                    static_cast<DWORD>(pid), positive);
+    if (paint || wgc) return inspect_paint(reinterpret_cast<HWND>(static_cast<UINT_PTR>(handle)),
+                                           static_cast<DWORD>(pid), positive, wgc);
     mark("witness-started");
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Observation r;

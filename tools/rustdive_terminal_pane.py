@@ -29,7 +29,7 @@ COUNTS = {'matches': 96, 'focused_matches': 96, 'ranges_read': 96 * 32, 'max_ran
           'document_ranges_read': 4}
 DOCUMENT_FLAGS = {'document_excerpt_exact_line_seen', 'document_excerpt_limit_hit'}
 RANGE_FLAGS = {'marker_fragment_seen', 'diagnostic_fragment_seen', 'expected_substring_seen'} | DOCUMENT_FLAGS
-PAINT_FLAGS = {'bound_before', 'print_window', 'bound_after', 'positive_color', 'negative_color'}
+PAINT_FLAGS = {'bound_before', 'bound_after', 'positive_color', 'negative_color'}
 STAGES = (b'witness-started', b'native-uia-started', b'root-bound', b'focused-element-read',
           b'focused-descendant-bound', b'bounded-owned-tree', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
           b'next-range-bound', b'bounded-text-read', b'document-excerpt-started', b'document-excerpt-read', b'witness-finished')
@@ -95,31 +95,32 @@ def record_uia_stages(report, output):
     return [line for line in lines if line.startswith(b'{')]
 
 
-def parse_paint_receipt(output):
+def parse_paint_receipt(output, capture='print_window'):
+    flags = PAINT_FLAGS | {capture}
     require(0 < len(output) <= 384, 'invalid paint witness receipt')
     try:
         payload = json.loads(output)
     except (ValueError, UnicodeError):
         raise ValueError('invalid paint witness receipt') from None
-    require(isinstance(payload, dict) and set(payload) == PAINT_FLAGS
-            and all(type(payload[k]) is bool for k in PAINT_FLAGS)
+    require(isinstance(payload, dict) and set(payload) == flags
+            and all(type(payload[k]) is bool for k in flags)
             and (not (payload['positive_color'] or payload['negative_color'])
-                 or all(payload[k] for k in ('bound_before', 'bound_after', 'print_window'))),
+                 or all(payload[k] for k in ('bound_before', 'bound_after', capture))),
             'invalid paint witness receipt')
     return payload
 
 
-def observe_paint(command, root, env, report):
+def observe_paint(command, root, env, report, mode, capture):
     try:
-        result = subprocess.run([*command, '--paint'], env=env, cwd=root, stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
-        report['paint_exit'] = result.returncode
+        result = subprocess.run([*command, '--'+mode], env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=7, creationflags=subprocess.CREATE_NO_WINDOW)
+        report[mode+'_exit'] = result.returncode
         if result.returncode == 0:
-            report['paint_diagnostic'] = parse_paint_receipt(result.stdout)
+            report[mode+'_diagnostic'] = parse_paint_receipt(result.stdout, capture)
     except subprocess.TimeoutExpired:
-        report['paint_timed_out'] = True
+        report[mode+'_timed_out'] = True
     except (ValueError, OSError):
-        report['paint_diagnostic_invalid'] = True
+        report[mode+'_diagnostic_invalid'] = True
 
 
 class Coord(c.Structure):
@@ -299,7 +300,8 @@ def run(args, report):
             command = [str(witness), str(owned[0]), str(p.pid), f'RUSTDIVE-TEXT-{nonce} ValueError: owned-diagnostic',
                        f'RUSTDIVE-ABSENT-{nonce}']
             if report['console_vt_paint_enabled']:
-                observe_paint(command, root, env, report)
+                observe_paint(command, root, env, report, 'paint', 'print_window')
+                observe_paint(command, root, env, report, 'wgc', 'wgc_frame')
             try:
                 query = subprocess.run(command, env=env, cwd=root, stdin=subprocess.DEVNULL,
                                        capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)

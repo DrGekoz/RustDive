@@ -279,6 +279,8 @@ jobs:
           if not "%ERRORLEVEL%"=="2" exit /b 1
           "%RUNNER_TEMP%\terminal-pane-witness.exe" 0 1 positive negative --paint
           if not "%ERRORLEVEL%"=="2" exit /b 1
+          "%RUNNER_TEMP%\terminal-pane-witness.exe" 0 1 positive negative --wgc
+          if not "%ERRORLEVEL%"=="2" exit /b 1
           echo [OK] Invalid HWND refused without input.
           exit /b 0
       - name: Unpack exact Microsoft Windows Terminal and verify executable signature
