@@ -1678,9 +1678,10 @@ fn dispatch(cli: Cli, stderr: Stderr, locale: &mut Option<Locale>) -> Result<(),
         context_stdin,
         instruction,
         allow_remote,
+        for_staging,
     }) = cli.command.as_ref()
     {
-        use deskdive::rustdive::compose::{DraftRequest, draft};
+        use deskdive::rustdive::compose::{DraftRequest, draft, staging_literal};
         use std::io::IsTerminal;
         // No desktop, microphone, planner or native executor is constructed
         // for this command. stdout is a draft, never an action or submission.
@@ -1708,7 +1709,13 @@ fn dispatch(cli: Cli, stderr: Stderr, locale: &mut Option<Locale>) -> Result<(),
             instruction,
             allow_remote: *allow_remote,
         }))?;
-        if cli.json {
+        if *for_staging {
+            let text = staging_literal(&text)?;
+            println!(
+                "{}",
+                serde_json::json!({"draft": text, "staging_eligible": true, "submitted": false})
+            );
+        } else if cli.json {
             println!("{}", serde_json::json!({"draft": text, "submitted": false}));
         } else {
             println!("{text}");
