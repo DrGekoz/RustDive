@@ -91,7 +91,7 @@ jobs:
         run: |
           python -I -B -m unittest discover -s tools -p test_rustdive_edge_tabs.py
           if errorlevel 1 exit /b 1
-          python -I -B tools/rustdive_edge_tabs.py --runner windows-2022 --tab-inventory --witness-only --scratch "%RUNNER_TEMP%"
+          python -I -B tools/rustdive_edge_tabs.py --runner windows-2022 --witness-only --scratch "%RUNNER_TEMP%"
       - name: Build the RustDive Windows CLI from this checkout
         if: inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety || inputs.edge_tabs
         env:
@@ -212,7 +212,7 @@ jobs:
           retention-days: 7
       - name: Open a second local Edge tab and verify both tabs persist
         if: inputs.edge_tabs
-        run: python -I -B tools/rustdive_edge_tabs.py --runner windows-2022 --tab-inventory --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+        run: python -I -B tools/rustdive_edge_tabs.py --runner windows-2022 --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
       - name: Retain only the Edge tab execution and witness records
         if: ${{ always() && inputs.edge_tabs }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

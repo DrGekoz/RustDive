@@ -70,6 +70,25 @@ def tab_inventory(profile, urls, titles):
     return result
 
 
+def redacted_caption_kind(title, titles, urls):
+    """Classify only the owned app caption, never disclose its raw contents."""
+    for page, marker in titles.items():
+        if marker in title:
+            return f'own_page_{page}_marker_' + ('at_start' if title.startswith(marker) else 'embedded')
+        if urls[page] in title:
+            return f'own_page_{page}_url'
+    normalized = title.replace('\u200b', '').strip().lower()
+    if not normalized:
+        return 'empty'
+    if normalized.startswith(('new tab', 'about:blank')):
+        return 'new_tab_or_blank'
+    if normalized.startswith(('this page', 'this site', 'hmmm', 'err_', 'your connection')):
+        return 'known_browser_error_caption'
+    if normalized == 'microsoft edge':
+        return 'browser_only'
+    return 'other'
+
+
 class LocalTabs(SHARED['BrowserWitness']):
     """Serve only run-specific local pages and witness whether page two was requested."""
 
@@ -222,6 +241,8 @@ class LoopbackBinding(Binding):
             self.armed = None
             return None
         require(self.hwnd is None or win['hwnd'] == self.hwnd, 'owned_foreground_hwnd_changed')
+        self.diagnostics['owned_caption_kind'] = redacted_caption_kind(
+            win['title'], self.pages.titles, {n: self.pages.url(n) for n in self.pages.paths})
         for page, marker in self.pages.titles.items():
             match = re.fullmatch(re.escape(marker) + r'(?P<suffix> - [^\r\n]{1,150})?', win['title'])
             if not match:
@@ -255,6 +276,27 @@ class LoopbackBinding(Binding):
                     return win['title'], state
             time.sleep(.06)
         raise Refusal('expected_fresh_visible_page_missing')
+
+    def diagnose(self):
+        """Sample page-driven receipts after refusal; never use them to admit input."""
+        replies = {}
+        for page in (2, 1):
+            win = SHARED['foreground']()
+            if self.proc.poll() is not None or self.hwnd is None or win['pid'] != self.proc.pid or win['hwnd'] != self.hwnd:
+                break
+            self.pages.arm(page)
+            deadline = time.monotonic() + 2.5
+            state = None
+            while time.monotonic() < deadline:
+                win = SHARED['foreground']()
+                if self.proc.poll() is not None or win['pid'] != self.proc.pid or win['hwnd'] != self.hwnd:
+                    break
+                state, _ = self.pages.snapshot()
+                if state is not None:
+                    break
+                time.sleep(.075)
+            replies[str(page)] = state
+        return replies
 
 
 def run(args, root, execution, observations):
@@ -371,6 +413,8 @@ def run_tabs(args, work, env, system, edge, token, initial, pages, execution, ob
                         'final_inventory_does_not_prove_two_retained_fixture_tabs')
     except BaseException as exc:
         failure = exc
+        if pages and isinstance(exc, Refusal) and str(exc) == 'expected_fresh_visible_page_missing' and execution['actions']:
+            execution['page_diagnostics']['read_only_replies_after_refusal'] = binding.diagnose()
         raise
     finally:
         cleaned = False

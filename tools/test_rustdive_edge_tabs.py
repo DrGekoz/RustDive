@@ -73,6 +73,16 @@ class TabBindingTests(unittest.TestCase):
 
 
 class TabPageTests(unittest.TestCase):
+    def test_unknown_caption_is_reported_only_as_a_fixed_category(self):
+        classify = PILOT['redacted_caption_kind']
+        titles = {1: TOKEN + '-PAGE1', 2: TOKEN + '-PAGE2'}
+        urls = {1: 'http://127.0.0.1:1234/p1', 2: 'http://127.0.0.1:1234/p2'}
+        self.assertEqual(classify(titles[2] + ' - Edge', titles, urls), 'own_page_2_marker_at_start')
+        self.assertEqual(classify('Read only: ' + titles[2], titles, urls), 'own_page_2_marker_embedded')
+        self.assertEqual(classify(urls[2] + ' - Microsoft Edge', titles, urls), 'own_page_2_url')
+        self.assertEqual(classify('New Tab - Microsoft Edge', titles, urls), 'new_tab_or_blank')
+        self.assertEqual(classify('An arbitrary display name', titles, urls), 'other')
+
     def test_loopback_replies_only_to_exact_host_and_run_paths(self):
         http = build_opener(ProxyHandler({}))
         with PILOT['LocalTabs'](TOKEN) as pages:
