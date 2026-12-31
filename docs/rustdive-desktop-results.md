@@ -53,9 +53,26 @@ A [repeat with stricter MCP reply checks](https://github.com/DrGekoz/RustDive/ac
 
 On local Windows 11 x64 build 22621, the Parakeet-enabled debug CLI passed 43 integration tests and 6 compose tests. All 4 staging-contract and 7 original stdin/file loopback checks passed. In a separate [CLI-only latency run](evidence/rustdive-draft-literal-64354b9.json), two untimed checks passed before 20/20 timed previews. From process launch to CLI return: 41.45 ms p50, 45.05 ms p95, 46.675 ms max (nearest rank). Each run used the approved test string and a deterministic loopback responder; no model generation, desktop action, or application response is included in those timings.
 
-These results do not verify capturing output from a running CLI agent, real user confirmation and terminal insertion, or any of the 100 release-corpus tasks. The Windows preview linked below does not include this candidate.
+These results do not verify automatic collection of visible scrollback, real user confirmation and terminal insertion, or any of the 100 release-corpus tasks. The Windows preview linked below does not include this candidate.
 
-A separate actual-agent probe on Windows 11 launched Pi 1.11.0 in a disposable workspace against local Qwen2.5-Coder-7B-Instruct. Both the CPU and CUDA attempts reached model inference, but Pi exited without printing the required diagnostic. The probe stopped before sending context to RustDive, and confirmed the owned server released its loopback port. That CLI-agent path has no pass or timing result; the earlier scripted stderr and Edge fixtures remain separate evidence.
+## Actual Pi CLI output to draft
+
+The [offline Windows benchmark harness](https://github.com/DrGekoz/RustDive/blob/ae16289ec9ae26b3c195601efea966c7e6057e1f/tools/README.md#actual-pi-cli-output-to-rustdive-draft) ran real Python diagnostics through Pi 1.11.0 and fed Pi's actual subprocess output into the staging-preview candidate through stdin. A separate loopback witness verified the exact stdout and instruction at RustDive's composer, that each model completed, and that neither request enabled tools. An isolated profile left the normal Pi configuration untouched. No Windows Terminal window, live scrollback capture, desktop input, or submission was exercised.
+
+The initial probes returned no useful Pi output. A wire witness found that Pi's 4,096-token safety reservation reduced the completion cap to one when the profile's context was also 4,096. Matching an 8,192-token profile and llama.cpp context restored the requested 100-token cap. The standalone `--scene` diagnostic then reached RustDive and produced a literal preview preserving the flag and requested regression test.
+
+The fixed 12-diagnostic set required the named exception or missing option, the requested action, a regression test, and a staging-eligible literal preview with `submitted: false`. The reference identifier was not included in the drafting instruction. Every acceptance attempt below delivered actual Pi output intact, but a successful model call did not imply a correct draft. Only fully accepted sets were rerun for timing.
+
+| Local model and instruction style | Untimed accepted | Timed reruns passed | Result |
+| --- | ---: | ---: | --- |
+| Qwen2.5-Coder-7B-Instruct Q4_K_M, baseline | 3/12 | Not run | Omitted identifiers or changed the requested wording |
+| Qwen2.5-Coder-7B-Instruct Q4_K_M, copy slots | 11/12 | Not run | Omitted `--count` |
+| Qwen2.5-Coder-7B-Instruct Q4_K_M, literal diagnostic | 9/12 | Not run | Omitted three diagnostic identifiers |
+| Qwen3.5-9B Sushi Coder RL Q4_K_M, copy slots | 0/12 | Not run | Omitted the regression-test request throughout |
+| Gemma 4 E4B IT Q4_K_M, copy slots | 12/12 | 12/12 | 2,274.49 ms p50 / 2,390.06 ms p95 from Pi launch to draft return |
+| Gemma 4 E4B IT Q4_K_M, fresh-server repeat | 12/12 | 12/12 | 2,293.67 ms p50 / 2,427.85 ms p95 from Pi launch to draft return |
+
+Both Gemma runs used Windows 11 x64 build 22621, a GeForce RTX 3070, and an owned llama.cpp build 13599 server with reasoning disabled. In the first run, Pi was 1,963.73 ms p50 / 2,095.96 ms p95 and the RustDive subprocess was 300.69 ms p50 / 368.62 ms p95. Quantiles use nearest rank (p95 is the maximum of each 12-sample timed set). The timing includes both CLI launches and the local wire witness, which buffers Pi's SSE response. It excludes loading the model, generating the diagnostic, capturing a window, typing, rendering an overlay, and any application-side effect. Each temporary model server stopped and released its port. The [redacted trial records](evidence/rustdive-pi-draft-benchmark.json) keep all failed checks and per-case timings. This is 12 distinct diagnostics, not 24 distinct diagnostics or any accepted real-app release case.
 
 ## Native miss to CUA: separate fixture measurement
 
