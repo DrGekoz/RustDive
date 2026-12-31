@@ -1,4 +1,4 @@
-"""Untimed RD-089 acceptance pilot; only on explicitly selected disposable GitHub Windows images.
+"""Untimed form-reset and draft-staging pilots on disposable GitHub Windows images.
 
 Use a real Edge window with a fresh profile and a local file. The file reports
 form state through its title; it has no network witness, form navigation, or
@@ -11,6 +11,7 @@ from contextlib import ExitStack
 import ctypes as C
 from ctypes import wintypes as W
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -73,8 +74,11 @@ def edge_file_version(path):
     return '.'.join(str(part) for part in (ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff))
 
 
-def form_html(token):
-    require(re.fullmatch(r'RD089-[0-9a-f]{24}', token) is not None, 'invalid_pilot_token')
+def form_html(token, draft_pilot=False):
+    prefix = 'RDDRAFT' if draft_pilot else 'RD089'
+    require(re.fullmatch(prefix + r'-[0-9a-f]{24}', token) is not None, 'invalid_pilot_token')
+    # The page's expected value comes from the fixed fixture, not the CLI reply.
+    expected = draft_fixture()['DRAFT'] if draft_pilot else 'updated'
     return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Offline RustDive form</title></head><body>
@@ -87,7 +91,9 @@ const field = document.getElementById('field');
 const reset = document.getElementById('reset');
 const form = document.getElementById('form');
 const token = __PILOT_TOKEN__;
-let submissions = 0, resets = 0, violations = 0;
+const expected = __EXPECTED_VALUE__;
+let submissions = 0, resets = 0, violations = 0, enters = 0;
+document.addEventListener('keydown', (event) => { if (event.key === 'Enter') enters++; }, true);
 form.addEventListener('submit', () => { submissions++; });
 form.addEventListener('reset', () => { resets++; });
 document.addEventListener('securitypolicyviolation', () => { violations++; });
@@ -97,25 +103,29 @@ function onScreen(element) {
         document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) === element;
 }
 function observe() {
-    const value = field.value === 'start' ? 'D' : field.value === 'updated' ? 'E' : 'O';
+    const value = field.value === 'start' ? 'D' : field.value === expected ? 'E' : 'O';
     const focus = document.activeElement === field ? 'I' : document.activeElement === reset ? 'B' : 'X';
     const selected = Number(field.selectionStart === 0 && field.selectionEnd === field.value.length);
     const visible = Number(document.visibilityState === 'visible' && document.hasFocus() &&
         location.protocol === 'file:' && location.pathname.endsWith('/' + token + '.html') &&
         onScreen(field) && onScreen(reset));
     const resourceCount = performance.getEntriesByType('resource').length;
-    const receipt = `${token}-${value}${focus}${selected}${visible}-S${submissions}R${resets}C${violations}N${resourceCount}`;
+    const receipt = `${token}-${value}${focus}${selected}${visible}-S${submissions}R${resets}C${violations}N${resourceCount}K${enters}`;
     if (document.title !== receipt) document.title = receipt;
 }
 setInterval(observe, 60);
-</script></body></html>'''.replace('__PILOT_TOKEN__', json.dumps(token))
+</script></body></html>'''.replace('__PILOT_TOKEN__', json.dumps(token)).replace('__EXPECTED_VALUE__', json.dumps(expected))
+
+
+def draft_fixture():
+    return runpy.run_path(str(HERE / 'rustdive_draft_stdin_smoke.py'))
 
 
 def decode_title(title, token):
-    match = re.fullmatch(re.escape(token) + r'-([DEO])([IBX])([01])([01])-S([0-9]{1,4})R([0-9]{1,4})C([0-9]{1,4})N([0-9]{1,4})(.{0,160})', title)
+    match = re.fullmatch(re.escape(token) + r'-([DEO])([IBX])([01])([01])-S([0-9]{1,4})R([0-9]{1,4})C([0-9]{1,4})N([0-9]{1,4})K([0-9]{1,4})(.{0,160})', title)
     if not match:
         return None
-    value, focused, selected, visible, submit, reset, csp, resource, suffix = match.groups()
+    value, focused, selected, visible, submit, reset, csp, resource, enter, suffix = match.groups()
     # Only the browser's title suffix may follow the witness. Do not accept a
     # nonce embedded in another title or an extra witness token in the suffix.
     if suffix and (not suffix.startswith(' - ') or token in suffix or not all(c.isprintable() or c == '\u200b' for c in suffix)):
@@ -123,7 +133,7 @@ def decode_title(title, token):
     return (suffix, {'value': {'D': 'default', 'E': 'edited', 'O': 'unexpected'}[value],
                      'focus': {'I': 'field', 'B': 'reset', 'X': 'other'}[focused],
                      'all_selected': selected == '1', 'visible': visible == '1',
-                     'submissions': int(submit), 'resets': int(reset),
+                     'submissions': int(submit), 'resets': int(reset), 'enter_keydowns': int(enter),
                      'csp_violations': int(csp), 'resource_requests': int(resource)})
 
 
@@ -145,6 +155,7 @@ class Binding:
         suffix, state = sample
         require(self.suffix is None or self.suffix == suffix, 'owned_title_suffix_changed')
         self.diagnostics['last_receipt'] = state
+        require(state['enter_keydowns'] == 0, 'unexpected_enter_keydown')
         require(not (state['submissions'] or state['csp_violations'] or state['resource_requests']),
                 'form_submission_or_page_resource_detected')
         return window, suffix, state
@@ -190,6 +201,11 @@ class Binding:
 def run(args, root, execution, observations):
     if not args.witness_only:
         require(args.exe is not None and args.exe.is_absolute() and args.exe.is_file(), 'absolute_existing_exe_required')
+        if args.draft_pilot:
+            require(args.exe.resolve() == (HERE.parent / 'target' / 'debug' / 'deskdive.exe').resolve(),
+                    'exact_checkout_binary_required')
+            with args.exe.open('rb') as binary:
+                execution['exe_sha256'] = hashlib.file_digest(binary, 'sha256').hexdigest()
     preflight = runpy.run_path(str(HERE / 'rustdive_desktop_preflight.py'))['inspect_desktop']()
     execution['preflight'] = preflight
     require(preflight['windows_build'] == execution['host']['windows_build'] and preflight['process_session'] not in (None, 0)
@@ -210,9 +226,9 @@ def run(args, root, execution, observations):
                         for line in result.splitlines()), 'preexisting_browser_or_dive_process')
     edge = SHARED['edge_binary']()
     execution['app_version'] = edge_file_version(edge)
-    token = 'RD089-' + secrets.token_hex(12)
+    token = ('RDDRAFT-' if args.draft_pilot else 'RD089-') + secrets.token_hex(12)
     page = work / (token + '.html')
-    page.write_text(form_html(token), encoding='utf-8')
+    page.write_text(form_html(token, args.draft_pilot), encoding='utf-8')
     config = work / 'pilot.toml'
     config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
     cmd = [str(edge), '--user-data-dir=' + str(work / 'edge-profile'), '--no-first-run',
@@ -227,17 +243,36 @@ def run(args, root, execution, observations):
         observations.append({'stage': 'initial_value', **state})
         if args.witness_only:
             return
+        if args.draft_pilot:
+            # Drive the real draft CLI through a text-only fixture. No app
+            # action exists until all four contracts pass and focus still agrees.
+            fixture = draft_fixture()
+            literal = fixture['smoke'](args.exe, work, staging=True, quiet=True)
+            require(literal == fixture['DRAFT'], 'unreviewed_draft')
+            binding.assert_exact(title)
+            execution['draft_checks'] = {
+                'source': 'owned CPython stderr', 'composer': 'deterministic loopback',
+                'same_context_at_peer': True, 'requires_json_before_http': True,
+                'multiline_refused_for_staging': True, 'ordinary_preview_preserved': True,
+                'literal_matched_expected': True, 'browser_unchanged_before_staging': True,
+            }
+        else:
+            literal = 'updated'
         helpers = runpy.run_path(str(HERE / 'rustdive_windows_smoke.py'))
         with ExitStack() as children:
             client = helpers['Mcp'](children, [str(args.exe), 'mcp', '--headless', '--standalone',
                                     '--config', str(config), '--log', 'warn'], env)
             log = execution['actions']
-            for action, operation, value, focus, count, selected in (
+            steps = (
                 ({'key': {'chord': ['Ctrl', 'a']}}, 'select_input_text', 'default', 'field', 0, True),
-                ({'text': 'updated'}, 'replace_with_literal', 'edited', 'field', 0, False),
-                ({'key': {'chord': ['Tab']}}, 'focus_reset', 'edited', 'reset', 0, False),
-                ({'key': {'chord': ['Space']}}, 'activate_native_reset', 'default', 'reset', 1, False),
-            ):
+                ({'text': literal}, 'replace_with_literal', 'edited', 'field', 0, False),
+            )
+            if not args.draft_pilot:
+                steps += (
+                    ({'key': {'chord': ['Tab']}}, 'focus_reset', 'edited', 'reset', 0, False),
+                    ({'key': {'chord': ['Space']}}, 'activate_native_reset', 'default', 'reset', 1, False),
+                )
+            for action, operation, value, focus, count, selected in steps:
                 binding.act(client, title, action, operation, log)
                 title, state = binding.wait(value, focus, count, selected)
                 observations.append({'stage': operation, **state})
@@ -269,10 +304,13 @@ def main():
     parser.add_argument('--scratch', required=True, type=Path)
     parser.add_argument('--exe', type=Path)
     parser.add_argument('--witness-only', action='store_true')
+    parser.add_argument('--draft-pilot', action='store_true', help='stage a fixed piped draft without Enter or submission')
     parser.add_argument('--runner', choices=('windows-2022', 'windows-11-arm'), default='windows-2022')
     args = parser.parse_args()
-    exec_row = {'case': 'RD-089', 'kind': 'Execution', 'pilot': True, 'route': 'native',
-                'scope': 'initial-form-only' if args.witness_only else 'form-reset-pilot',
+    scope = (('draft-staging-witness-only' if args.witness_only else 'draft-staging-pilot') if args.draft_pilot
+             else ('initial-form-only' if args.witness_only else 'form-reset-pilot'))
+    exec_row = {'case': 'draft-staging-preview' if args.draft_pilot else 'RD-089', 'kind': 'Execution', 'pilot': True, 'route': 'native',
+                'scope': scope,
                 'status': 'failed', 'started_at': datetime.now(timezone.utc).isoformat(),
                 'actions': [], 'page_diagnostics': {}}
     observations = []
@@ -288,7 +326,8 @@ def main():
         require(runner_temp and args.scratch.is_absolute() and args.scratch.is_dir()
                 and args.scratch.resolve(strict=True) == Path(runner_temp).resolve(strict=True),
                 'existing_absolute_runner_temp_required')
-        root = Path(tempfile.mkdtemp(prefix='rustdive-edge-rd089-', dir=args.scratch))
+        prefix = 'rustdive-edge-draft-' if args.draft_pilot else 'rustdive-edge-rd089-'
+        root = Path(tempfile.mkdtemp(prefix=prefix, dir=args.scratch))
         run(args, root, exec_row, observations)
         exec_row['status'] = 'witness_passed' if args.witness_only else 'passed'
     except Refusal as exc:

@@ -15,6 +15,10 @@ Run the explicit-input smoke against the built Windows CLI. It checks the file a
 py -3 tools/rustdive_draft_stdin_smoke.py --exe "$PWD/target/debug/deskdive.exe" --scratch "$env:LOCALAPPDATA/Temp"
 ```
 
+The explicit-input smoke uses a deterministic loopback responder, not a model. Append `--staging` to check `draft --for-staging --json`: only nonempty, printable ASCII on one line (up to 4096 bytes) is eligible. The JSON `draft` string is returned intact with `staging_eligible: true` and `submitted: false`; the flag never types or confirms anything. A multiline draft is rejected in staging mode, while the ordinary preview preserves it. Never pipe the JSON envelope or its output newline as an input action.
+
+On the disposable Windows Server 2022 runner, `edge_draft=true` runs a separate untimed pilot with a fresh Edge profile. The CLI receives only stderr from an owned CPython command. The harness checks the exact known draft before sending two native actions (select field text, type literal), then verifies the result and zero Enter/submit events through the page's independent receipt. This is not real-time terminal extraction, a live composer run, or a 100-task corpus case.
+
 The narrow driver witness works without foreground ownership. It creates its own Win32 window and requires an independent `WM_COMMAND` for the exact control after the real driver invokes it. The deterministic chooser is not a model-quality test.
 
 ```powershell

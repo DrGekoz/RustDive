@@ -11,6 +11,20 @@ CLIENT = {**RUNNER, 'RUNNER_ARCH': 'ARM64', 'ImageOS': 'win11-vs2026-arm64'}
 
 
 class EdgeFormHostTests(unittest.TestCase):
+    def test_draft_witness_requires_enter_counter_in_nonce_title(self):
+        token = 'RDDRAFT-0123456789abcdef01234567'
+        observation = PILOT['decode_title']
+        prefix = token + '-EI01-S0R0C0N0'
+        self.assertIsNone(observation(prefix, token))
+        self.assertIsNone(observation('unowned ' + prefix + 'K0', token))
+        self.assertIsNone(observation(prefix + 'K0 - ' + token, token))
+        self.assertEqual(observation(prefix + 'K1 - Microsoft Edge', token)[1]['enter_keydowns'], 1)
+        suffix, state = observation(prefix + 'K0 - Microsoft Edge', token)
+        self.assertEqual(suffix, ' - Microsoft Edge')
+        self.assertEqual((state['value'], state['focus'], state['enter_keydowns'], state['submissions']),
+                         ('edited', 'field', 0, 0))
+        self.assertTrue(state['visible'])
+
     def test_admit_only_explicit_matching_runner_and_actual_system(self):
         qualify = PILOT['qualify_runner']
         client = SimpleNamespace(build=26200, product_type=1)
