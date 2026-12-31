@@ -10,17 +10,22 @@
 #include <cstdlib>
 #include <cwchar>
 #include <limits>
+#include <queue>
+#include <set>
 #include <string_view>
 
 using Microsoft::WRL::ComPtr;
 
 static void mark(const char* stage) {
+    static std::set<std::string_view> announced;
+    if (!announced.insert(stage).second) return;
     std::printf("RD-STAGE:%s\n", stage);
     std::fflush(stdout);
 }
 
 struct Observation {
-    bool owner = false, runtime = false, positive = false, absent = true, focus = false, complete = false;
+    bool owner = false, runtime = false, absent = true, focus = false, complete = false;
+    int matches = 0, focused_matches = 0;
 };
 
 struct RuntimeId {
@@ -38,16 +43,42 @@ struct Text {
     ~Text() { SysFreeString(value); }
 };
 
-static void read_lines(std::wstring_view lines, std::wstring_view expected, std::wstring_view excluded, Observation& out) {
+static void read_lines(std::wstring_view lines, std::wstring_view expected, std::wstring_view excluded,
+                       bool& positive, bool& absent) {
     while (!lines.empty()) {
         const auto end = lines.find_first_of(L"\r\n");
         auto line = lines.substr(0, end);
         while (!line.empty() && line.back() == L' ') line.remove_suffix(1);
-        out.positive |= (line == expected);
-        out.absent &= (line != excluded);
+        positive |= (line == expected);
+        absent &= (line != excluded);
         if (end == std::wstring_view::npos) break;
         lines.remove_prefix(end + 1);
     }
+}
+
+static bool read_ranges(IUIAutomationElement* element, std::wstring_view expected,
+                        std::wstring_view excluded, bool& positive, bool& absent) {
+    ComPtr<IUIAutomationTextPattern> text;
+    const HRESULT pattern = element->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&text));
+    if (pattern == UIA_E_NOTSUPPORTED || pattern == E_NOINTERFACE) return true;
+    if (FAILED(pattern)) return false;
+    if (!text) return true;
+    mark("text-pattern-bound");
+    ComPtr<IUIAutomationTextRangeArray> ranges;
+    int count = 0;
+    if (FAILED(text->GetVisibleRanges(&ranges)) || !ranges ||
+        FAILED(ranges->get_Length(&count)) || count < 0 || count > 32) return false;
+    mark("visible-ranges-read");
+    for (int i = 0; i < count; ++i) {
+        ComPtr<IUIAutomationTextRange> range;
+        if (FAILED(ranges->GetElement(i, &range)) || !range) return false;
+        mark(i == 0 ? "first-range-bound" : "next-range-bound");
+        Text raw;
+        if (FAILED(range->GetText(4097, &raw.value)) || !raw.value || SysStringLen(raw.value) > 4096) return false;
+        read_lines({raw.value, SysStringLen(raw.value)}, expected, excluded, positive, absent);
+    }
+    if (count) mark("bounded-text-read");
+    return true;
 }
 
 static void observe(HWND hwnd, DWORD pid, std::wstring_view expected, std::wstring_view excluded, Observation& out) {
@@ -88,28 +119,42 @@ static void observe(HWND hwnd, DWORD pid, std::wstring_view expected, std::wstri
     RuntimeId id;
     if (FAILED(active->GetRuntimeId(&id.value)) || !id.present()) return;
     out.runtime = true;
-    ComPtr<IUIAutomationTextPattern> text;
-    if (FAILED(active->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&text))) || !text) return;
-    mark("text-pattern-bound");
-    ComPtr<IUIAutomationTextRangeArray> ranges;
-    int count = 0;
-    if (FAILED(text->GetVisibleRanges(&ranges)) || !ranges ||
-        FAILED(ranges->get_Length(&count)) || count <= 0 || count > 32) return;
-    mark("visible-ranges-read");
-    for (int i = 0; i < count; ++i) {
-        ComPtr<IUIAutomationTextRange> range;
-        if (FAILED(ranges->GetElement(i, &range)) || !range) return;
-        mark(i == 0 ? "first-range-bound" : "next-range-bound");
-        Text raw;
-        if (FAILED(range->GetText(4097, &raw.value)) || !raw.value || SysStringLen(raw.value) > 4096) return;
-        read_lines({raw.value, SysStringLen(raw.value)}, expected, excluded, out);
+    mark("bounded-owned-tree");
+    std::queue<ComPtr<IUIAutomationElement>> pending;
+    pending.push(root);
+    int discovered = 1;
+    while (!pending.empty()) {
+        auto element = pending.front();
+        pending.pop();
+        if (GetForegroundWindow() != hwnd || FAILED(element->get_CurrentProcessId(&owner))) return;
+        if (static_cast<DWORD>(owner) != pid) continue;
+        if (FAILED(element->get_CurrentIsPassword(&password))) return;
+        if (password) continue; // Do not walk through a protected ancestor.
+        ComPtr<IUIAutomationElement> child;
+        if (FAILED(walker->GetFirstChildElement(element.Get(), &child))) return;
+        while (child) {
+            if (++discovered > 96) return;
+            pending.push(child);
+            ComPtr<IUIAutomationElement> next;
+            if (FAILED(walker->GetNextSiblingElement(child.Get(), &next))) return;
+            child = next;
+        }
+        if (FAILED(element->get_CurrentIsOffscreen(&hidden))) return;
+        if (hidden) continue;
+        bool positive = false;
+        if (!read_ranges(element.Get(), expected, excluded, positive, out.absent)) return;
+        if (positive) {
+            ++out.matches;
+            same = FALSE;
+            if (FAILED(automation->CompareElements(active.Get(), element.Get(), &same))) return;
+            if (same) ++out.focused_matches;
+        }
     }
-    mark("bounded-text-read");
     ComPtr<IUIAutomationElement> fresh;
     same = FALSE;
     if (GetForegroundWindow() != hwnd || FAILED(automation->GetFocusedElement(&fresh)) || !fresh ||
         FAILED(automation->CompareElements(active.Get(), fresh.Get(), &same)) || !same) return;
-    out.focus = true;
+    out.focus = out.focused_matches == 1;
     out.complete = true;
 }
 
@@ -141,7 +186,7 @@ int wmain(int argc, wchar_t** argv) {
     mark("witness-finished");
     std::printf("{\"owner_matches\":%s,\"matches\":%d,\"focused_matches\":%d,\"runtime_id_present\":%s,"
                 "\"exact_text_matches\":%s,\"exact_pane_input_surface\":%s,\"complete\":%s}\n",
-                flag(r.owner), int(r.positive), int(r.positive && r.focus), flag(r.runtime),
-                flag(r.positive && r.absent), flag(r.focus), flag(r.complete));
+                flag(r.owner), r.matches, r.focused_matches, flag(r.runtime),
+                flag(r.matches == 1 && r.absent), flag(r.focus), flag(r.complete));
     return 0;
 }

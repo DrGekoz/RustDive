@@ -23,7 +23,7 @@ FLAGS = {'GITHUB_ACTIONS': 'true', 'CI': 'true', 'RUNNER_ENVIRONMENT': 'github-h
          'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64', 'ImageOS': 'win22'}
 BOOLEAN = {'owner_matches', 'runtime_id_present', 'exact_text_matches', 'exact_pane_input_surface', 'complete'}
 STAGES = (b'witness-started', b'native-uia-started', b'root-bound', b'focused-element-read',
-          b'focused-descendant-bound', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
+          b'focused-descendant-bound', b'bounded-owned-tree', b'text-pattern-bound', b'visible-ranges-read', b'first-range-bound',
           b'next-range-bound', b'bounded-text-read', b'witness-finished')
 
 
