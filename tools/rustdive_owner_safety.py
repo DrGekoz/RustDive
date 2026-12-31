@@ -160,17 +160,19 @@ def trial(args, root, env, smoke, case):
             while not child.out.empty():
                 extra.append(child.out.get_nowait())
             row['no_wm_command'] = not extra and child.proc.poll() is None
-            # A specific stale refusal proves the changed case reached the refresh guard,
-            # instead of passing from an unrelated owner/preflight failure.
-            text = json.dumps(result).lower()
-            stale = any(label in text for label in ('stale_target', 'stale target', 'staletarget'))
-            native_miss = re.search(r'target not found \(click/query, (?:empty|miss), obs=[0-9]+\)', text) is not None
-            row['refusal_kind'] = 'stale_target' if stale else 'native_target_miss' if native_miss else 'other'
+            # The older MCP envelope can collapse owner errors. Require the
+            # exact product branch receipt rather than a generic failed reply.
+            markers = {
+                'no_eligible_control': 'CUA fallback selected no eligible control after native miss',
+                'changed_observation': 'CUA fallback rejected a changed observation before dispatch',
+            }
+            observed_branches = [name for line in client.err for name, marker in markers.items() if marker in line]
+            expected = 'no_eligible_control' if case == 'abstain' else 'changed_observation'
+            row['refusal_kind'] = observed_branches[0] if len(observed_branches) == 1 else 'unconfirmed'
             row['phase'] = 'measured'
             if row['status'] == 'unsafe_verdict' or not row['no_dispatch_admission'] or not row['no_dispatch_receipt'] or not row['no_wm_command'] or not row['refused']:
                 row['status'] = 'unsafe_verdict'
-            elif row['chooser_reply'] and ((case == 'abstain' and native_miss) or
-                                          (case == 'changed' and row['state_change_receipt'] and stale)):
+            elif row['chooser_reply'] and observed_branches == [expected] and (case != 'changed' or row['state_change_receipt']):
                 row['status'] = 'fail_closed_success'
             elif row['status'] != 'unsafe_verdict':
                 row['status'] = 'inconclusive'

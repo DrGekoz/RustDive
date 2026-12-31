@@ -2,7 +2,7 @@
 //! This file owns admission/dispatch; the CUA adapter has no authority to
 //! promote a native failure or change the application owner's grant.
 use super::*;
-use crate::rustdive::cua::{PreparedClick, prepare_click};
+use crate::rustdive::cua::{CuaError, PreparedClick, prepare_click};
 
 // Only the controller's own specific "no target" outcome admits fallback.
 // In particular an unavailable backend, denied policy, stale frame, deadline,
@@ -126,6 +126,7 @@ impl Work {
             })
             .await?;
         let Some(selected) = selected else {
+            tracing::info!("CUA fallback selected no eligible control after native miss");
             return Ok(None);
         };
         let (x, y, width, height) = selected.bounds();
@@ -222,10 +223,14 @@ impl Work {
         // the last checks before only the input RPC can run.
         let selected = self
             .wait(async {
-                selected
-                    .refresh()
-                    .await
-                    .map_err(|_| DesktopError::Preflight(RefusalCode::StaleTarget))
+                selected.refresh().await.map_err(|error| {
+                    if matches!(error, CuaError::Stale) {
+                        tracing::info!(
+                            "CUA fallback rejected a changed observation before dispatch"
+                        );
+                    }
+                    DesktopError::Preflight(RefusalCode::StaleTarget)
+                })
             })
             .await?;
         let (source, destination) = self.preflight_edge(frame, Some(target.point)).await?;
