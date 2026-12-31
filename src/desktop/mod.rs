@@ -320,7 +320,23 @@ impl VisibleWindow<'_> {
 
 pub type CaptureBoundsResult = Result<(Option<String>, Rect), DesktopError>;
 
+/// One pinned, read-only window feed for the consent-gated local frame tap.
+/// No frames, including repeats, may be returned once the pin is invalid.
+pub trait ForegroundWindowFeed: Send + Sync {
+    fn bounds(&self) -> Rect;
+    fn current(&self) -> bool;
+    /// Requires a trusted clear-entry sample for this exact window.
+    fn clear_entry(&self) -> BoxFuture<'_, Result<(), DesktopError>>;
+    fn next_frame(&mut self) -> BoxFuture<'_, Result<Option<RgbaImage>, DesktopError>>;
+}
+
 pub trait DesktopBackend: Send + Sync {
+    fn open_foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        Err(DesktopError::Unavailable(
+            "Native foreground window capture unavailable".into(),
+        ))
+    }
+
     /// Bound independently of PrivacyConfig so the preset never opts a
     /// compositor into a user-defined exclusion or allowlist.
     fn configure_boundaries(&self, _settings: &crate::config::BoundariesConfig) {}

@@ -780,6 +780,8 @@ host_gates!(real: [
     gate_18_stalled_subscriber_isolation,
     gate_25_stalled_tap_and_live_host_observations,
     gate_29_live_tap_revoked_on_pause_or_evidence_loss,
+    #[cfg(windows)]
+    foreground_tap_ipc_revokes_stalled_delivery_without_monitor_fallback,
     gate_30_blocked_semantic_snapshot_does_not_delay_release,
     #[cfg(unix)]
     gate_30_descendant_pipe_isolated,
@@ -822,6 +824,7 @@ async fn semantic_rig(path: Path) -> (Rig, Arc<fixtures::semantic::Provider>) {
         io: io.clone(),
         semantics: Arc::new(SemanticCoordinator::new(provider.clone())),
         exclusion: true.into(),
+        foreground: None,
     });
     // The desktop coordinates entry probes. LocalHost owns snapshot limits,
     // redaction and restart backoff for the same underlying provider.
@@ -3593,6 +3596,18 @@ async fn tap_rig(
     Arc<fixtures::semantic::Provider>,
     Arc<fixtures::semantic::Native>,
 ) {
+    tap_rig_mode(path, false, None).await
+}
+
+async fn tap_rig_mode(
+    path: Path,
+    window_only: bool,
+    foreground: Option<Arc<std::sync::atomic::AtomicBool>>,
+) -> (
+    Rig,
+    Arc<fixtures::semantic::Provider>,
+    Arc<fixtures::semantic::Native>,
+) {
     use deskdive::desktop::semantic::SemanticCoordinator;
     let provider = Arc::new(fixtures::semantic::Provider::default());
     provider.entry_mode.store(2, Ordering::SeqCst);
@@ -3601,9 +3616,14 @@ async fn tap_rig(
         io: io.clone(),
         semantics: Arc::new(SemanticCoordinator::new(provider.clone())),
         exclusion: true.into(),
+        foreground,
     });
     let mut config = app(TaskKind::Run);
     config.frame_tap.enabled = true;
+    config.frame_tap.foreground_window = window_only;
+    if window_only {
+        config.privacy.allowed_apps = vec!["Editor".into()];
+    }
     let mut rig = Rig::start(
         path,
         config,
@@ -3615,6 +3635,72 @@ async fn tap_rig(
     .await;
     rig.listen();
     (rig, provider, desktop)
+}
+
+#[cfg(windows)]
+async fn foreground_tap_ipc_revokes_stalled_delivery_without_monitor_fallback(path: Path) {
+    use deskdive::{overlay::FrameTapState, surface::ConnectionScope};
+    use std::sync::atomic::AtomicBool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let current = Arc::new(AtomicBool::new(true));
+    let (rig, _, desktop) = tap_rig_mode(path, true, Some(current.clone())).await;
+    let untouched = desktop.observe(Default::default()).await.unwrap();
+    desktop.io.observations.lock().unwrap().push_back(untouched);
+    let mut tap = fixtures::tap::connect(rig.client.endpoint(), ConnectionScope::FrameTap).await;
+    for sequence in 1..=2 {
+        let mut channel = FrameChannel::new(FrameBudget::default());
+        channel.decode(&read_tap_record(&mut tap).await).unwrap();
+        let frame = channel.take_next().unwrap().unwrap();
+        assert_eq!(frame.format, FrameFormat::Rgb3);
+        assert_eq!(
+            frame.metadata.bounds,
+            Rect {
+                x: 11,
+                y: 17,
+                width: 2,
+                height: 1
+            }
+        );
+        assert_eq!(frame.metadata.repeat_base, None);
+        assert_eq!(frame.metadata.frame.sequence, sequence);
+        assert_eq!(
+            &*frame.payload,
+            &[sequence as u8, 5, 9, sequence as u8, 5, 9]
+        );
+        if sequence == 1 {
+            let ack = rmp_serde::to_vec_named(&FrameAck::Delivered(frame.metadata.frame)).unwrap();
+            tap.write_u32(ack.len() as u32).await.unwrap();
+            tap.write_all(&ack).await.unwrap();
+        }
+    }
+    assert_eq!(
+        *rig.tap_hud.as_ref().unwrap().state.lock().unwrap(),
+        FrameTapState::Sharing
+    );
+    current.store(false, Ordering::SeqCst);
+    let closed = timeout(Duration::from_millis(500), tap.read(&mut [0; 1]))
+        .await
+        .expect("superseded window did not revoke the stalled tap");
+    assert!(
+        matches!(closed, Ok(0) | Err(_)),
+        "received pixels after pin loss"
+    );
+    until(|| *rig.tap_hud.as_ref().unwrap().state.lock().unwrap() == FrameTapState::Revoked).await;
+    assert_eq!(desktop.io.observations.lock().unwrap().len(), 1);
+    assert!(desktop.io.applied.lock().unwrap().is_empty());
+    rig.close().await;
+
+    let (rig, _, _) = tap_rig_mode(path, true, None).await;
+    let mut tap = fixtures::tap::connect(rig.client.endpoint(), ConnectionScope::FrameTap).await;
+    let closed = timeout(Duration::from_millis(500), tap.read(&mut [0; 1]))
+        .await
+        .expect("unsupported window backend did not close the tap");
+    assert!(
+        matches!(closed, Ok(0) | Err(_)),
+        "unsupported window capture leaked monitor pixels"
+    );
+    rig.close().await;
 }
 
 async fn read_tap_record(tap: &mut (impl tokio::io::AsyncRead + Unpin)) -> Vec<u8> {

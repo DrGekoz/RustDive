@@ -7,6 +7,7 @@ mod input;
 mod launcher;
 pub(crate) mod pixels;
 pub(crate) mod wgc;
+mod window_feed;
 
 use std::{
     io,
@@ -568,6 +569,10 @@ fn clean_frame(
 
 impl Driver for Win32Desktop {
     const NATIVE_SEMANTICS: bool = true;
+
+    fn foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        window_feed::open(self)
+    }
 
     fn core(&self) -> &DesktopCore {
         &self.core
