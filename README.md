@@ -75,6 +75,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Additional verified smoke | Observed result |
 | --- | --- |
 | Windows Rust suites, Parakeet enabled | Serially launched reruns: 978 library and 12 binary tests passed, 0 failed; 14 opt-ins were skipped by the library suite. One earlier run hit an intermittent BrokenPipe in an inherited subprocess test. |
+| Windows CLI suite, Parakeet enabled | 43/43 passed on the [Windows package candidate](docs/rustdive-desktop-results.md#windows-package-preview). |
 | [Cross-platform source-preview CI](https://github.com/DrGekoz/RustDive/actions/runs/52915757312) | Windows, macOS and Linux passed on PR #1; one macOS test passed on retry. Not a desktop acceptance run. |
 | Windows strict Clippy, all targets with Parakeet enabled | Passed with warnings treated as errors |
 | Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |
@@ -102,7 +103,7 @@ Set-Content -Path local-bench.toml -Value 'version = 2'
 .\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
 ```
 
-The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. [Two untimed Edge pilots passed](docs/rustdive-desktop-results.md) on Windows Server 2022: local link navigation (RD-083) and offline form reset (RD-089). On [Windows 11 ARM64](docs/rustdive-desktop-results.md#windows-11-host-availability), neither the Win32 fixture nor the normally launched Edge form established owned foreground. Both checks stopped before input. Neither environment has submitted a release corpus result: **100 cases unrun at the release gate, no full-corpus timings.**
+The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. [Two untimed Edge pilots passed](docs/rustdive-desktop-results.md) on Windows Server 2022: local link navigation (RD-083) and offline form reset (RD-089). The [tab pilot](docs/rustdive-desktop-results.md#rd-086-edge-tab-retention) needs independent evidence that both tabs were visible in turn and retained. On [Windows 11 ARM64](docs/rustdive-desktop-results.md#windows-11-host-availability), neither the Win32 fixture nor the normally launched Edge form established owned foreground. Both checks stopped before input. Neither environment has submitted a release corpus result: **100 cases unrun at the release gate, no full-corpus timings.**
 
 The [release acceptance contract](docs/rustdive-acceptance.md) also tracks continuous active-window streaming, live mic and physical takeover, and terminal insertion. These are not release-verified. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 
