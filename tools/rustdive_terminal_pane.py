@@ -211,6 +211,19 @@ def user_api():
     return usr, enum_proc
 
 
+def configure_software_renderer(terminal, runner_temp):
+    """Set one documented v1.25 option on a fresh owned portable installation."""
+    root = terminal.resolve(strict=True).parent
+    extracted = runner_temp.resolve(strict=True) / 'terminal-portable'
+    require(root.is_relative_to(extracted) and root.joinpath('.portable').is_file(),
+            'software comparison requires a fresh hosted portable installation')
+    settings = root / 'settings'
+    # Never follow an existing directory or replace a profile, even in this fixture.
+    settings.mkdir()
+    with (settings / 'settings.json').open('x', encoding='utf-8') as file:
+        json.dump({'rendering.software': True}, file)
+
+
 def owned_windows(usr, enum_proc, pid, nonce):
     windows = []
 
@@ -259,6 +272,10 @@ def run(args, report):
             personal.mkdir()
             env[key] = str(personal)
         report['uia_witness_sha256'] = hashlib.sha256(witness.read_bytes()).hexdigest()
+        report['renderer_setting'] = 'portable_default'
+        if args.software_renderer:
+            configure_software_renderer(args.terminal, Path(os.environ['RUNNER_TEMP']))
+            report['renderer_setting'] = 'portable_software_requested'
         startup = time.monotonic()
         p = subprocess.Popen([args.terminal, '-w', 'new', '--size', '100,25', 'new-tab', '--title', 'RUSTDIVE-TAB-'+nonce,
                               '--suppressApplicationTitle', sys.executable, '-I', '-B', str(Path(__file__).resolve()),
@@ -340,6 +357,7 @@ def main():
     parser.add_argument('--scratch', type=Path)
     parser.add_argument('--runner', choices=RUNNERS, default='windows-2022')
     parser.add_argument('--pane-source', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--software-renderer', action='store_true')
     args = parser.parse_args()
     if sys.platform != 'win32' or not qualifies_runner(args.runner, os.environ, sys.getwindowsversion().build,
                                                        sys.getwindowsversion().product_type, sys.platform, native_machine()):

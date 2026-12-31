@@ -63,6 +63,10 @@ name: RustDive desktop host preflight
         type: choice
         default: windows-2022
         options: [windows-2022, windows-11-arm]
+      terminal_software:
+        description: "Compare Terminal's documented WARP setting; applies only to the disposable portable install"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -309,7 +313,14 @@ jobs:
           "RUSTDIVE_TEST_TERMINAL=$($entry[0].FullName)" >> $env:GITHUB_ENV
       - name: Observe visible text in the exact owned Terminal pane without input
         shell: cmd
-        run: python -I -B tools/rustdive_terminal_pane.py --runner "%RUSTDIVE_TERMINAL_HOST%" --terminal "%RUSTDIVE_TEST_TERMINAL%" --scratch "%RUNNER_TEMP%"
+        env:
+          RUSTDIVE_TEST_TERMINAL_SOFTWARE: ${{ inputs.terminal_software }}
+        run: |
+          if "%RUSTDIVE_TEST_TERMINAL_SOFTWARE%"=="true" (
+            python -I -B tools/rustdive_terminal_pane.py --runner "%RUSTDIVE_TERMINAL_HOST%" --terminal "%RUSTDIVE_TEST_TERMINAL%" --scratch "%RUNNER_TEMP%" --software-renderer
+          ) else (
+            python -I -B tools/rustdive_terminal_pane.py --runner "%RUSTDIVE_TERMINAL_HOST%" --terminal "%RUSTDIVE_TEST_TERMINAL%" --scratch "%RUNNER_TEMP%"
+          )
       - name: Keep only the redacted pane receipt
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -1,11 +1,40 @@
 """Fail-closed contract for the independent Windows Terminal pane witness."""
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from rustdive_terminal_pane import admit_observation, parse_paint_receipt, qualifies_runner, record_uia_stages, split_observation
+from rustdive_terminal_pane import (admit_observation, configure_software_renderer, parse_paint_receipt,
+                                    qualifies_runner, record_uia_stages, split_observation)
 
 
 class TerminalPaneTests(unittest.TestCase):
+    def test_software_comparison_only_writes_a_fresh_portable_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+            other = scratch / 'other'
+            other.mkdir()
+            other.joinpath('WindowsTerminal.exe').touch()
+            other.joinpath('.portable').touch()
+            with self.assertRaisesRegex(ValueError, 'fresh hosted portable'):
+                configure_software_renderer(other / 'WindowsTerminal.exe', scratch)
+            self.assertFalse(other.joinpath('settings').exists())
+
+            owned = scratch / 'terminal-portable' / 'expanded'
+            owned.mkdir(parents=True)
+            exe = owned / 'WindowsTerminal.exe'
+            exe.touch()
+            with self.assertRaisesRegex(ValueError, 'fresh hosted portable'):
+                configure_software_renderer(exe, scratch)
+            owned.joinpath('.portable').touch()
+            configure_software_renderer(exe, scratch)
+            wrote = owned / 'settings' / 'settings.json'
+            self.assertEqual(json.loads(wrote.read_bytes()), {'rendering.software': True})
+            wrote.write_text('untouched', encoding='ascii')
+            with self.assertRaises(FileExistsError):
+                configure_software_renderer(exe, scratch)
+            self.assertEqual(wrote.read_text(encoding='ascii'), 'untouched')
+
     def test_paint_is_diagnostic_only_and_never_contains_pixels_or_text(self):
         valid = b'{"bound_before":true,"print_window":true,"bound_after":true,"positive_color":true,"negative_color":false}'
         self.assertEqual(parse_paint_receipt(valid), json.loads(valid))
