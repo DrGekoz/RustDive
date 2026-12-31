@@ -58,6 +58,8 @@ The Windows orb keeps the editor and Stop within reach. Ordinary speech and repl
 
 Provide exactly one source: `--context-file <FILE>` or an explicit pipe/redirect with `--context-stdin`. The context must be UTF-8, at most 48 KiB. The command sends only the supplied text and instruction to the selected provider and prints a reviewable draft. It never types, presses Enter, or submits. Automatic extraction from a live terminal and insertion into a verified field are not part of this preview.
 
+The [literal-staging candidate](docs/rustdive-desktop-results.md#literal-draft-staging-preview) adds opt-in single-line validation. On Server 2022, a separate test harness staged an exact draft into an owned offline Edge field with zero Enter or submit events. This candidate is not in the downloadable preview.
+
 To use a registered HTTPS provider, explicitly pass `--allow-remote` for that invocation. Remote drafting receives the supplied context and instruction; inspect both first. Arbitrary custom endpoints are loopback-only. The inherited DeskDive advanced routes remain configurable and may send media when explicitly configured; that is separate from RustDive's local fallback and draft command.
 
 The draft catalog includes OpenAI, Anthropic, Gemini, xAI, Groq, Mistral, Together, OpenRouter, Magnitude, Ollama, LM Studio, Fireworks, DeepInfra, GitHub Models, NVIDIA, and custom loopback. Subscription/CLI bridges are not verified. Credentials are not copied into the repo.
@@ -83,6 +85,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Orb/caption render regression | Separate caption pixels reached the annotation canvas, stayed out of the recording raster, expired back to the status badge, and did not move Stop |
 | Draft CLI, 20 repeated requests, deterministic localhost responder | 20/20 returned the expected preview and `submitted: false`; 44.60 ms p50, 47.18 ms p95 (nearest rank), 1,769.23 ms max |
 | Draft CLI, explicit stdin and file | Seven loopback contract checks passed. Actual Python stderr reached the responder intact through both sources. All four invalid requests were rejected before HTTP. |
+| [Opt-in draft staging, CLI fixture](docs/rustdive-desktop-results.md#literal-draft-staging-preview) | 2 untimed checks, then 20/20 timed previews on Windows 11: 41.45 ms p50, 45.05 ms p95, 46.68 ms max. Deterministic loopback, no UI timing. |
 | Draft CLI, live Qwen2.5-Coder-7B-Instruct Q4_K_M via local llama.cpp | 2/3 exact-diagnostic checks passed (998.37 and 1,563.89 ms). The cold JSON case took 7,183.63 ms and paraphrased the error instead of naming `JSONDecodeError`. All three returned previews without submitting. |
 | Draft CLI, same local model, 12 distinct Python diagnostics | 11/12 accepted; all 11 passing cases passed a second timed run (299.97 ms median, 414.90 ms p95 and max, nearest rank). All 23 previews reported `submitted: false`. The JSON case omitted `JSONDecodeError`; no request timed out. |
 | Draft CLI, same local model and 12 diagnostics, explicit stdin | 10/12 accepted; 9/10 timed reruns passed (332.84 ms median, 469.31 ms p95 and max, nearest rank). All 22 previews reported `submitted: false`. Acceptance missed `JSONDecodeError` and `KeyError`; one timed rerun missed `AttributeError`. No request timed out in the completed run. |

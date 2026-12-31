@@ -1,0 +1,42 @@
+{
+  "schema": "rustdive.draft-literal-fixture.v1",
+  "build_source": "64354b9ebd26d50b12cc681d37e1682166eb81b1",
+  "fixture_source": "e14fa00f3ce3e0e965e28f3c1c6e8af10712044a",
+  "exe_sha256": "cc10faf7cca4be65578fe5d60074cb86510217bafbf6b5ef1ecde944fe8d5737",
+  "build": "local x64 debug with parakeet feature",
+  "windows_build": 22621,
+  "source": "owned Python CLI stderr",
+  "composer": "deterministic loopback fixture, not a model",
+  "untimed_accepted": 2,
+  "timed_accepted": 20,
+  "edges": "before process launch to full CLI subprocess return",
+  "desktop_calls": 0,
+  "timings_ns": [
+    41824800,
+    41454100,
+    40816800,
+    40700200,
+    42031200,
+    45045500,
+    46675000,
+    43672400,
+    42146000,
+    41585800,
+    40371200,
+    41275600,
+    42063500,
+    41197200,
+    39942000,
+    42961000,
+    41056300,
+    40634400,
+    40721300,
+    42101600
+  ],
+  "quantiles": "nearest rank",
+  "milliseconds": {
+    "p50": 41.4541,
+    "p95": 45.0455,
+    "max": 46.675
+  }
+}
