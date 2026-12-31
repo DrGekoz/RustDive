@@ -10,12 +10,14 @@ import json
 import os
 import sys
 import time
+import threading
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--token', required=True)
     p.add_argument('--background', action='store_true')
+    p.add_argument('--respond-to-state-control', action='store_true')
     args = p.parse_args()
     if os.name != 'nt':
         p.error('Windows only')
@@ -51,6 +53,9 @@ def main():
     api(u, 'DispatchMessageW', LRESULT, [C.POINTER(W.MSG)])
     api(u, 'PostQuitMessage', None, [C.c_int])
     api(u, 'DestroyWindow', W.BOOL, [W.HWND])
+    api(u, 'PostMessageW', W.BOOL, [W.HWND, W.UINT, W.WPARAM, W.LPARAM])
+    api(u, 'EnableWindow', W.BOOL, [W.HWND, W.BOOL])
+    api(u, 'IsWindowEnabled', W.BOOL, [W.HWND])
     buttons = {}
     count = 0
 
@@ -62,6 +67,16 @@ def main():
     def proc(hwnd, msg, wp, lp):
         nonlocal count
         button_id = wp & 0xffff
+        if args.respond_to_state_control and msg == 0x0111:
+            emit('wm_command', hwnd=int(hwnd), button_hwnd=int(lp),
+                 button_id=button_id, notification=int(wp >> 16))
+        if args.respond_to_state_control and msg == 0x8001:
+            button = buttons[1001]
+            u.EnableWindow(button, False)
+            renamed = bool(u.SetWindowTextW(button, 'Zoom in unavailable'))
+            emit('state_control', hwnd=int(hwnd), button_hwnd=int(button), button_id=1001,
+                 enabled=bool(u.IsWindowEnabled(button)), renamed=renamed)
+            return 0
         if msg == 0x0111 and (wp >> 16) == 0 and buttons.get(button_id) == lp:
             count += 1
             emit('marker_clicked', hwnd=int(hwnd), button_hwnd=int(lp), button_id=button_id, count=count)
@@ -102,6 +117,13 @@ def main():
         # Request focus only for this process's own top-level window. The OS may refuse.
         u.SetForegroundWindow(hwnd)
     emit('ready', hwnd=int(hwnd), buttons=buttons, title=title)
+    if args.respond_to_state_control:
+        def state_control():
+            # Only this exact command can modify this fixture's own original control.
+            if sys.stdin.readline().rstrip('\r\n') == 'disable original zoom in':
+                if not u.PostMessageW(hwnd, 0x8001, 0, 0):
+                    emit('state_control_post_failed', hwnd=int(hwnd))
+        threading.Thread(target=state_control, daemon=True).start()
     message = W.MSG()
     while True:
         result = u.GetMessageW(C.byref(message), None, 0, 0)
