@@ -65,9 +65,10 @@ The diagnostic capture benchmark uses a local config with no model, no input, an
 | Build | Successful captures | p50 | p95 |
 | --- | ---: | ---: | ---: |
 | Unmodified DeskDive baseline | 20/20 | 231.47 ms | 250.76 ms |
-| RustDive Windows development build | 20/20 | 230.45 ms | 256.95 ms |
+| RustDive initial Windows development build | 20/20 | 230.45 ms | 256.95 ms |
+| RustDive Windows HUD follow-up, Parakeet-enabled development build | 20/20 | 221.80 ms | 231.96 ms |
 
-Both runs used the same Windows host and inherited capture benchmark. These small samples do not establish a performance improvement.
+All runs used the same Windows host and inherited capture benchmark. The HUD follow-up's slowest capture was 536.98 ms. These small samples do not establish a performance improvement.
 
 | Additional verified smoke | Observed result |
 | --- | --- |
