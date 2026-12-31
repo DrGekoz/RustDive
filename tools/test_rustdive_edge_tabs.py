@@ -83,8 +83,8 @@ class TabPageTests(unittest.TestCase):
             with http.open(pages.url(1), timeout=2) as response:
                 html = response.read().decode('ascii')
                 self.assertIn('target="_blank" rel="noopener"', html)
-                self.assertIn("connect-src 'none'", html)
-                self.assertIn(TOKEN + '-2.html', html)
+                self.assertIn("connect-src 'self'", response.headers['Content-Security-Policy'])
+                self.assertIn(pages.paths[2], html)
             self.assertEqual(pages.snapshot()[1], [1])
             with http.open(pages.url(2), timeout=2) as response:
                 self.assertIn(b'RustDive local page 2', response.read())

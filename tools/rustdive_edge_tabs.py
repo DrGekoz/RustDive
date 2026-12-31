@@ -1,7 +1,7 @@
 """Untimed RD-086 Edge tab pilot, restricted to disposable Windows 2022 runners.
 
 No clipboard, debugging protocol, alternate input motor, focus forcing or retries.
-The page's only script reports read-only observations in its own document title.
+Witnesses are read-only: file pages use the title, loopback pages use challenges.
 Flags and OS checks are safeguards, not proof of GitHub runner provenance. OS
 foreground checks around a semantic query cannot make input dispatch atomic.
 """
@@ -30,13 +30,13 @@ Refusal, require = SHARED['Refusal'], SHARED['require']
 class LocalTabs(SHARED['BrowserWitness']):
     """Serve only run-specific local pages and witness whether page two was requested."""
 
-    def __init__(self, token):
-        super().__init__(token)
-        self.token = token
-        self.paths = {n: f'/{token}-{n}.html' for n in (1, 2)}
-
     def html(self, page):
-        return page_html(self.token, page, self.url(page))
+        base = super().html(page)
+        if page == 2:
+            return base
+        anchor = '<a id="link" '
+        require(base.count(anchor) == 1, 'unexpected_base_witness_markup')
+        return base.replace(anchor, '<a id="link" target="_blank" rel="noopener" ', 1)
 
 
 def page_html(token, page, url):
@@ -166,6 +166,54 @@ class Binding:
         require(accepted, 'rustdive_action_refused')
 
 
+class LoopbackBinding(Binding):
+    def __init__(self, proc, token, diagnostics, pages):
+        super().__init__(proc, token, diagnostics)
+        self.pages, self.armed = pages, None
+
+    def sample(self):
+        require(self.proc.poll() is None, 'edge_process_exited')
+        win = SHARED['foreground']()
+        self.diagnostics['owned_edge_foreground'] = bool(win['hwnd'] and win['pid'] == self.proc.pid)
+        if not self.diagnostics['owned_edge_foreground']:
+            self.armed = None
+            return None
+        require(self.hwnd is None or win['hwnd'] == self.hwnd, 'owned_foreground_hwnd_changed')
+        for page, marker in self.pages.titles.items():
+            match = re.fullmatch(re.escape(marker) + r'(?P<suffix> - [^\r\n]{1,150})?', win['title'])
+            if not match:
+                continue
+            suffix = match['suffix'] or ''
+            require(self.suffix is None or suffix == self.suffix, 'owned_title_suffix_changed')
+            self.diagnostics['recognized_title_page'] = page
+            if self.armed != page:
+                self.pages.arm(page)
+                self.armed = page
+            raw, _ = self.pages.snapshot()
+            if raw is None:
+                return None
+            state = {'page': page, 'url_matches': raw['address_matches'],
+                     'visible_heading': raw['visible_heading'], 'focused_anchor': raw['focused_anchor']}
+            self.diagnostics['last_receipt'] = state
+            return win, suffix, state
+        self.armed = None
+        self.diagnostics['recognized_title_page'] = None
+        return None
+
+    def wait(self, page, focus=False, timeout=20):
+        self.armed = None  # Fresh app-side challenge for every required witness.
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            sample = self.sample()
+            if sample:
+                win, suffix, state = sample
+                if state['page'] == page and state['url_matches'] and state['visible_heading'] and (not focus or state['focused_anchor']):
+                    self.hwnd, self.suffix = win['hwnd'], suffix
+                    return win['title'], state
+            time.sleep(.06)
+        raise Refusal('expected_fresh_visible_page_missing')
+
+
 def run(args, root, execution, observations):
     if not args.witness_only:
         require(args.exe is not None and args.exe.is_absolute() and args.exe.is_file(), 'absolute_existing_exe_required')
@@ -214,7 +262,8 @@ def run_tabs(args, work, env, system, edge, token, initial, pages, execution, ob
            '--disable-background-networking', '--disable-quic', '--mute-audio', '--proxy-server=http://127.0.0.1:9',
            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--new-window', initial]
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    binding = Binding(proc, token, execution['page_diagnostics'])
+    binding = (LoopbackBinding(proc, token, execution['page_diagnostics'], pages) if pages else
+               Binding(proc, token, execution['page_diagnostics']))
     failure = None
     try:
         title, state = binding.wait(1, focus=True)
