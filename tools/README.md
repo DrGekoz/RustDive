@@ -14,7 +14,15 @@ The narrow driver witness works without foreground ownership. It creates its own
 ```powershell
 $env:RUSTDIVE_CUA_DRIVER = 'C:/tools/cua-driver.exe'
 $env:RUSTDIVE_SMOKE_PYTHON = 'C:/tools/python.exe'
-cargo test --locked --lib cua_owned_win32_button -- --ignored --nocapture
+cargo test --locked --lib rustdive::cua::windows_smoke::cua_owned_win32_button -- --ignored --exact --nocapture
+```
+
+To test both fixture controls with an actual local selector instead, start a trusted loopback SystemOne server and use the exact test filter below. The fixture still runs in the background. The adapter's confidence and freshness checks are unchanged; refusal or uncertainty fails the positive test. `receipt_ms` ends at the independent Win32 event read, not the driver acknowledgement.
+
+```powershell
+$env:RUSTDIVE_SMOKE_JEV_ENDPOINT = 'http://127.0.0.1:8080'
+$env:RUSTDIVE_SMOKE_JEV_MODEL = 'kev-latest'
+cargo test --locked --lib rustdive::cua::windows_smoke::cua_owned_win32_button_live_choice -- --ignored --exact --nocapture
 ```
 
 The draft benchmark uses 12 distinct diagnostics from isolated Python commands. Start a local OpenAI-compatible text model listening on `127.0.0.1` first. It must expose `/v1/chat/completions`; substitute the actual loopback port and model alias. Use an existing absolute scratch directory and a new report path within it:
