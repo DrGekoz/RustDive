@@ -36,7 +36,8 @@ fn parse_enum<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, String> {
 }
 macro_rules! examples {
     ($($command:literal),+ $(,)?) => {
-        concat!("EXAMPLES", $("\n  rustdive ", $command,)+ "\n\nDocumentation  https://github.com/DrGekoz/RustDive")
+        // Keep examples runnable with the upstream-compatible Cargo binary name.
+        concat!("EXAMPLES", $("\n  deskdive ", $command,)+ "\n\nDocumentation  https://github.com/DrGekoz/RustDive")
     };
 }
 

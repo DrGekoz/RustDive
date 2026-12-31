@@ -204,11 +204,13 @@ def draft(args, root, env, url, http_events):
     return {'case': 'cli-text-only-preview', 'ms': (time.perf_counter_ns() - t) / 1e6}
 
 
-def direct_native_miss(args, root, env, url, http_events):
+def direct_native_miss(args, root, env, url, http_events, *, goal='zoom in', measure=True):
+    expected = {'zoom in': 1001, 'zoom out': 1002}.get(goal)
+    require(expected is not None, 'must target a known owned fixture control')
     config = root / 'test.toml'
     config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
     env = env | {'RUSTDIVE_CUA_DRIVER': str(args.cua), 'RUSTDIVE_JEV_ENDPOINT': url,
-                 'RUSTDIVE_JEV_MODEL': 'fixture', 'RUST_LOG': 'warn,rustdive::cua=info'}
+                 'RUSTDIVE_JEV_MODEL': 'fixture'}
     with ExitStack() as children:
         token = secrets.token_hex(12)
         fixture = Child(children, [sys.executable, str(Path(__file__).with_name('rustdive_pc_fixture.py')),
@@ -218,27 +220,26 @@ def direct_native_miss(args, root, env, url, http_events):
                 ready['pid'] == fixture.proc.pid, 'fixture readiness identity mismatch')
         owned_target(ready, wait_s=2)
         client = Mcp(children, [str(args.exe), 'mcp', '--headless', '--standalone',
-                               '--config', str(config), '--log', 'warn,rustdive::cua=info'], env)
+                               '--config', str(config), '--log', 'warn,control=info'], env)
         meta, _ = client.tool('desktop_observe', {'max_size': [640, 360]})
         observed = meta.get('active_window') or {}
         require(re.fullmatch(r'0x[0-9a-fA-F]+', observed.get('id', '')) and
                 int(observed['id'], 16) == ready['hwnd'] and observed['title'] == ready['title'],
                 'production observer did not see the owned HWND; no action attempted')
         owned_target(ready)
-        expected = 1001
-        t = time.perf_counter_ns()
+        t = time.perf_counter_ns() if measure else None
         result, packet = client.tool('desktop_act', {'action': {'click': {
-            'target': {'query': 'Zoom in'}, 'button': 'left', 'count': 1}}}, allow_refusal=True)
-        elapsed = (time.perf_counter_ns() - t) / 1e6
+            'target': {'query': goal.capitalize()}, 'button': 'left', 'count': 1}}}, allow_refusal=True)
+        elapsed = (time.perf_counter_ns() - t) / 1e6 if t is not None else None
         require(not packet.get('isError'), 'Fallback action refused: ' + str(result))
         click = fixture.receive(2)
         require(click['event'] == 'marker_clicked' and click['token'] == token and
                 click['pid'] == ready['pid'] and click['hwnd'] == ready['hwnd'] and
                 click['button_id'] == expected and click['button_hwnd'] == ready['buttons'][str(expected)] and
                 click['count'] == 1, 'Independent Win32 click receipt mismatch')
-        require(http_events.get(timeout=1) == ('bounded_choice', 'zoom in'), 'no bounded chooser request')
-        require(any('one background fallback click admitted after native miss' in line for line in client.err),
-                'no production fallback receipt')
+        require(http_events.get(timeout=1) == ('bounded_choice', goal), 'no matching bounded chooser request')
+        require(sum('one background fallback click admitted after native miss' in line for line in client.err) == 1,
+                'expected one production fallback receipt')
         owned_target(ready)
         try:
             fixture.receive(0.35)
@@ -246,9 +247,14 @@ def direct_native_miss(args, root, env, url, http_events):
             pass
         else:
             raise RuntimeError('unplanned fixture event or repeated input')
-        return {'case': 'native-miss-to-cua-driver-invoke', 'ms': elapsed,
-                'independent_effect_ms': (click['monotonic_ns'] - t) / 1e6,
-                'effect': 'one WM_COMMAND from exact fixture control', 'chooser': 'loopback protocol fixture'}
+        require(http_events.empty(), 'unplanned extra chooser request')
+        evidence = {'case': 'native-miss-to-cua-driver-invoke', 'goal': goal, 'control_id': expected,
+                    'effect': 'one WM_COMMAND from exact fixture control', 'chooser': 'loopback protocol fixture'}
+        if t is not None:
+            effect_ms = (click['monotonic_ns'] - t) / 1e6
+            require(0 < effect_ms <= elapsed, 'independent event outside measured action interval')
+            evidence.update(ms=elapsed, independent_effect_ms=effect_ms)
+        return evidence
 
 
 def main():
@@ -270,7 +276,11 @@ def main():
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
     with tempfile.TemporaryDirectory(prefix='rustdive-smoke-', dir=args.scratch) as folder, fixture_http() as (url, events):
         root = Path(folder)
-        env = env | {'HOME': str(root), 'USERPROFILE': str(root)}
+        for child_dir in ('appdata', 'localappdata', 'temp'):
+            (root / child_dir).mkdir()
+        env = env | {'HOME': str(root), 'USERPROFILE': str(root), 'APPDATA': str(root / 'appdata'),
+                     'LOCALAPPDATA': str(root / 'localappdata'), 'TEMP': str(root / 'temp'),
+                     'TMP': str(root / 'temp')}
         previews = [draft(args, root, env, url, events)['ms'] for _ in range(args.draft_samples)]
         previews.sort()
         p95 = previews[(len(previews) * 95 + 99) // 100 - 1]

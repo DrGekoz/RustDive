@@ -2,14 +2,51 @@ name: RustDive desktop host preflight
 
 "on":
   workflow_dispatch:
+    inputs:
+      owner_smoke:
+        description: "Build RustDive and test native-to-CUA owner routing on the disposable runner"
+        type: boolean
+        required: true
+        default: false
+      edge_pilot:
+        description: "Run one untimed native Edge acceptance pilot (RD-083) on the disposable runner"
+        type: boolean
+        required: true
+        default: false
+      edge_form:
+        description: "Run the untimed file-local Edge form reset pilot (RD-089) on the disposable runner"
+        type: boolean
+        required: true
+        default: false
+      owner_bench:
+        description: "Accept and time the two owned Win32 fallback fixture controls; not the real-app corpus"
+        type: boolean
+        required: true
+        default: false
+      windows11_preflight:
+        description: "Qualify a Windows 11 ARM64 console desktop without capture or input"
+        type: boolean
+        required: true
+        default: false
+      windows11_edge_form:
+        description: "Probe native Edge foreground on Windows 11 ARM64 and run RD-089 only if it passes"
+        type: boolean
+        required: true
+        default: false
+      owner_safety:
+        description: "Check chooser abstention and stale control refusal on owned Win32 fixtures"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows-host:
+    if: ${{ (!inputs.windows11_preflight && !inputs.windows11_edge_form) || inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety }}
     runs-on: windows-2022
-    timeout-minutes: 5
+    timeout-minutes: 25
     defaults:
       run:
         shell: cmd
@@ -24,3 +61,149 @@ jobs:
         run: python -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py
       - name: Verify Windows grants foreground to an owned fixture (no input)
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+      - name: Prove the browser witness can observe the initial page (no input)
+        if: inputs.edge_pilot
+        run: |
+          python -I -B -m unittest discover -s tools -p test_rustdive_edge_witness.py
+          if errorlevel 1 exit /b 1
+          python -I -B tools/rustdive_edge_acceptance.py --witness-only --scratch "%RUNNER_TEMP%"
+      - name: Prove the Edge form witness on a local file before input
+        if: inputs.edge_form
+        run: python -I -B tools/rustdive_edge_form.py --witness-only --scratch "%RUNNER_TEMP%"
+      - name: Build the RustDive Windows CLI from this checkout
+        if: inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form || inputs.owner_bench || inputs.owner_safety
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if errorlevel 1 exit /b 1
+          cargo +1.100.1 build --locked --bin deskdive
+      - name: Verify and unpack the pinned upstream CUA Driver
+        if: inputs.owner_smoke || inputs.owner_bench || inputs.owner_safety
+        shell: pwsh
+        env:
+          DO_NOT_TRACK: '1'
+          CUA_DRIVER_URL: https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.84.0/cua-driver-rs-0.84.0-windows-x86_64-binary.zip
+          CUA_DRIVER_SHA256: 2a5851a2e7dc54d9d6704e62326e8e75b877baf9d23bef5449de6c224a411068
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'cua-driver-0.84.0.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'rustdive-cua-driver'
+          Invoke-WebRequest -Uri $env:CUA_DRIVER_URL -OutFile $archive -TimeoutSec 60
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $env:CUA_DRIVER_SHA256) {
+            throw 'CUA Driver archive did not match the pinned publisher digest'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract
+          $drivers = @(Get-ChildItem -LiteralPath $extract -Filter cua-driver.exe -File -Recurse)
+          if ($drivers.Count -ne 1) { throw 'Expected exactly one CUA Driver executable' }
+          $driver = $drivers[0].FullName
+          $version = & $driver --version
+          if ($LASTEXITCODE -ne 0 -or "$version" -ne 'cua-driver 0.84.0') { throw 'Wrong CUA Driver version' }
+          "RUSTDIVE_TEST_CUA=$driver" >> $env:GITHUB_ENV
+      - name: Test the production owner route with an independent Win32 receipt
+        if: inputs.owner_smoke
+        run: python -I -B tools/rustdive_windows_smoke.py --exe "%CD%\target\debug\deskdive.exe" --cua "%RUSTDIVE_TEST_CUA%" --scratch "%RUNNER_TEMP%"
+      - name: Accept two owner fallback fixtures, then measure separately
+        if: inputs.owner_bench
+        run: python -I -B tools/rustdive_owner_bench.py --exe "%CD%\target\debug\deskdive.exe" --cua "%RUSTDIVE_TEST_CUA%" --scratch "%RUNNER_TEMP%"
+      - name: Retain only the owner fixture benchmark JSON
+        if: ${{ always() && inputs.owner_bench }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-owner-fixture-bench
+          path: ${{ runner.temp }}/rustdive-owner-fixture-bench.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Check native miss refuses abstention and a changed owned control without dispatch
+        if: inputs.owner_safety
+        run: python -I -B tools/rustdive_owner_safety.py --exe "%CD%\target\debug\deskdive.exe" --cua "%RUSTDIVE_TEST_CUA%" --scratch "%RUNNER_TEMP%"
+      - name: Retain only the two owner safety verdicts
+        if: ${{ always() && inputs.owner_safety }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-owner-safety
+          path: ${{ runner.temp }}/rustdive-owner-safety.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Run the untimed offline Edge back-navigation pilot
+        if: inputs.edge_pilot
+        run: python -I -B tools/rustdive_edge_acceptance.py --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+      - name: Retain only Edge pilot execution and witness JSON
+        if: ${{ always() && inputs.edge_pilot }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-edge-rd083-pilot
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd083-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd083-*/witness.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Run the untimed Edge form reset pilot
+        if: inputs.edge_form
+        run: python -I -B tools/rustdive_edge_form.py --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+      - name: Retain only Edge form execution and witness JSON
+        if: ${{ always() && inputs.edge_form }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-edge-rd089-pilot
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd089-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd089-*/witness.json
+          if-no-files-found: warn
+          retention-days: 7
+  windows11-arm-preflight:
+    if: inputs.windows11_preflight
+    runs-on: windows-11-arm
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
+        with:
+          persist-credentials: false
+      - name: Require actual Windows 11 client ARM64 on the hosted runner
+        run: >-
+          python -I -B -c "import json,os,platform,sys; v=sys.getwindowsversion(); arch=platform.machine();
+          print(json.dumps(dict(windows_build=v.build, product_type=v.product_type, machine=arch,
+          runner_arch=os.environ.get('RUNNER_ARCH'), image_os=os.environ.get('ImageOS'))));
+          assert v.product_type==1 and v.build>=22000 and arch.upper()=='ARM64' and
+          os.environ.get('RUNNER_ARCH')=='ARM64' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'"
+      - name: Verify foreground for the exact owned Windows 11 fixture without input
+        run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+  windows11-arm-edge-form:
+    if: inputs.windows11_edge_form
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same as inherited CI
+        with:
+          persist-credentials: false
+      - name: Check normal Edge startup and initial form in the owned foreground window without input
+        run: |
+          python -I -B -m unittest discover -s tools -p test_rustdive_edge_form.py
+          if errorlevel 1 exit /b 1
+          python -I -B tools/rustdive_edge_form.py --runner windows-11-arm --witness-only --scratch "%RUNNER_TEMP%"
+      - name: Build RustDive for Windows ARM64 only after Edge qualification
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          rustup toolchain install 1.100.1-aarch64-pc-windows-msvc --profile minimal
+          if errorlevel 1 exit /b 1
+          cargo +1.100.1-aarch64-pc-windows-msvc build --locked --bin deskdive
+      - name: Run RD-089 in a new owned Edge window, checking foreground again before every input
+        run: python -I -B tools/rustdive_edge_form.py --runner windows-11-arm --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+      - name: Retain Windows 11 Edge form execution and witness JSON only
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-win11-arm-rd089-pilot
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd089-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd089-*/witness.json
+          if-no-files-found: warn
+          retention-days: 14
