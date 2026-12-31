@@ -29,6 +29,8 @@ pub enum DraftError {
     Status,
     #[error("invalid, oversized, non-text, or tool-bearing response")]
     Response,
+    #[error("staging requires a nonempty single-line printable ASCII draft of at most 4096 bytes")]
+    StagingLiteral,
 }
 
 #[derive(Clone, Copy)]
@@ -121,6 +123,18 @@ const MAX_CONTEXT: usize = 48 * 1024;
 const MAX_INSTRUCTION: usize = 8 * 1024;
 const MAX_BODY: usize = 256 * 1024;
 const MAX_DRAFT: usize = 32 * 1024;
+const MAX_STAGING_LITERAL: usize = 4096;
+
+/// Validate the exact proposed text, without altering it or authorizing any action.
+pub fn staging_literal(text: &str) -> Result<&str, DraftError> {
+    if text.len() > MAX_STAGING_LITERAL
+        || text.bytes().any(|byte| !(b' '..=b'~').contains(&byte))
+        || text.trim().is_empty()
+    {
+        return Err(DraftError::StagingLiteral);
+    }
+    Ok(text)
+}
 
 // No DNS is used for local destinations: only literal loopback or canonical localhost.
 fn resolve(
@@ -309,6 +323,32 @@ pub async fn draft(request: DraftRequest<'_>) -> Result<String, DraftError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_literal_refuses_input_delimiters_without_rewriting() {
+        let reviewed = " Preserve JSONDecodeError and add a parser regression test. ";
+        assert_eq!(staging_literal(reviewed).unwrap(), reviewed);
+        let at_limit = "x".repeat(4096);
+        assert_eq!(staging_literal(&at_limit).unwrap(), at_limit);
+        let too_long = "x".repeat(4097);
+        for unsafe_text in [
+            "",
+            " ",
+            "draft\r",
+            "draft\n",
+            "draft\r\nnext",
+            "a\tb",
+            "a\x1bb",
+            "a\x7fb",
+            "a\u{85}b",
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "a\u{202e}b",
+            &too_long,
+        ] {
+            assert!(staging_literal(unsafe_text).is_err());
+        }
+    }
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
