@@ -76,3 +76,5 @@ py -3 -I -B tools/rustdive_desktop_gate.py --results acceptance.json --timings t
 ```
 
 The first command can report `acceptance_complete: true`, which permits beginning the timed reruns. The second requires exactly the accepted IDs with separate, later evidence and timings; exit 0 requires `timings_verified: true`. With no records the gate reports all 100 cases as unrun and exits 1. Invalid records exit 2. The manual GitHub Actions desktop-host preflight is an environment diagnostic only; a standard Windows Server runner is not Windows 11 acceptance evidence.
+
+The same workflow accepts `owner_smoke=true` to build the exact checkout and run the one owned-window routing check with SHA-256-pinned CUA Driver 0.84.0. The chooser is the deterministic loopback peer, not Kev. The expected effect is exactly one independently witnessed `WM_COMMAND` after a native target miss. It never targets a live user desktop and does not contribute to the real-app count.

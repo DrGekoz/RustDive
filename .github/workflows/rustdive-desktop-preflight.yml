@@ -2,6 +2,12 @@ name: RustDive desktop host preflight
 
 "on":
   workflow_dispatch:
+    inputs:
+      owner_smoke:
+        description: "Build RustDive and test native-to-CUA owner routing on the disposable runner"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -9,7 +15,7 @@ permissions:
 jobs:
   windows-host:
     runs-on: windows-2022
-    timeout-minutes: 5
+    timeout-minutes: 25
     defaults:
       run:
         shell: cmd
@@ -24,3 +30,36 @@ jobs:
         run: python -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py
       - name: Verify Windows grants foreground to an owned fixture (no input)
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+      - name: Build the RustDive Windows CLI from this checkout
+        if: inputs.owner_smoke
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if errorlevel 1 exit /b 1
+          cargo +1.100.1 build --locked --bin deskdive
+      - name: Verify and unpack the pinned upstream CUA Driver
+        if: inputs.owner_smoke
+        shell: pwsh
+        env:
+          DO_NOT_TRACK: '1'
+          CUA_DRIVER_URL: https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.84.0/cua-driver-rs-0.84.0-windows-x86_64-binary.zip
+          CUA_DRIVER_SHA256: 2a5851a2e7dc54d9d6704e62326e8e75b877baf9d23bef5449de6c224a411068
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'cua-driver-0.84.0.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'rustdive-cua-driver'
+          Invoke-WebRequest -Uri $env:CUA_DRIVER_URL -OutFile $archive -TimeoutSec 60
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $env:CUA_DRIVER_SHA256) {
+            throw 'CUA Driver archive did not match the pinned publisher digest'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract
+          $drivers = @(Get-ChildItem -LiteralPath $extract -Filter cua-driver.exe -File -Recurse)
+          if ($drivers.Count -ne 1) { throw 'Expected exactly one CUA Driver executable' }
+          $driver = $drivers[0].FullName
+          $version = & $driver --version
+          if ($LASTEXITCODE -ne 0 -or "$version" -ne 'cua-driver 0.84.0') { throw 'Wrong CUA Driver version' }
+          "RUSTDIVE_TEST_CUA=$driver" >> $env:GITHUB_ENV
+      - name: Test the production owner route with an independent Win32 receipt
+        if: inputs.owner_smoke
+        run: python -I -B tools/rustdive_windows_smoke.py --exe "%CD%\target\debug\deskdive.exe" --cua "%RUSTDIVE_TEST_CUA%" --scratch "%RUNNER_TEMP%"

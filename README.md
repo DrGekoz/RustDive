@@ -44,7 +44,7 @@ DeskDive owner → native target and motor → dispatch → independent verifica
                           → one background invoke, then independent verification
 ```
 
-The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopback `RUSTDIVE_JEV_ENDPOINT` (the peer serves `/v1/systemone`). `RUSTDIVE_JEV_MODEL` defaults to `kev`. If either endpoint or driver is absent, normal DeskDive routing remains in place. The [CUA jev-use contract](https://github.com/trycua/cua/blob/cua-driver-rs-v0.90.0/skills/jev-use/SKILL.md) separates choose, act, and verify. A current supported single left click on a narrowly permitted native button is the initial fallback scope. A denied, stale, ambiguous, or already dispatched action cannot switch executors. No screen pixels, audio, app titles or editable values are sent to the chooser. The adapter uses current UIA snapshots, not a continuous CUA video feed.
+The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopback `RUSTDIVE_JEV_ENDPOINT` (the peer serves `/v1/systemone`). `RUSTDIVE_JEV_MODEL` defaults to `kev`. If either endpoint or driver is absent, normal DeskDive routing remains in place. The [CUA jev-use contract](https://github.com/trycua/cua/blob/cua-driver-rs-v0.90.0/skills/jev-use/SKILL.md) separates choose, act, and verify. A current supported single left click on a narrowly permitted native button is the initial fallback scope. A denied, stale, ambiguous, or already dispatched action cannot switch executors. No screen pixels, audio, app titles or editable values are sent to the chooser. RustDive disables CUA Driver telemetry for the child process. The adapter uses current UIA snapshots, not a continuous CUA video feed.
 
 The Windows orb keeps the editor and Stop within reach. Ordinary speech and reply previews use the click-through annotation canvas; editor, policy and confirmation surfaces remain inherited controls. Windows hardware takeover, double-Escape and sensitive-boundary behavior come from DeskDive; see [upstream architecture](docs/architecture.md).
 
@@ -98,7 +98,7 @@ Set-Content -Path local-bench.toml -Value 'version = 2'
 .\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
 ```
 
-The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. The gate reports **0/100 accepted, 100 unrun, no timings**. The Windows 11 host has a readable input desktop but refused foreground to the disposable test window, so the native owner smoke stopped before input. A host preflight or fixture result does not count toward release acceptance.
+The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. The gate reports **0/100 accepted, 100 unrun, no timings**. The Windows 11 host refused foreground to the disposable test window, so the native owner smoke stopped before input. A [separate Windows Server 2022 runner](https://github.com/DrGekoz/RustDive/actions/runs/52910140945) granted foreground to the owned fixture. Neither the host preflight nor a fixture result counts toward release acceptance.
 
 The [release acceptance contract](docs/rustdive-acceptance.md) also tracks continuous active-window streaming, live mic and physical takeover, and terminal insertion. These are not release-verified. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 

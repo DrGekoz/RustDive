@@ -270,7 +270,11 @@ def main():
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
     with tempfile.TemporaryDirectory(prefix='rustdive-smoke-', dir=args.scratch) as folder, fixture_http() as (url, events):
         root = Path(folder)
-        env = env | {'HOME': str(root), 'USERPROFILE': str(root)}
+        for child_dir in ('appdata', 'localappdata', 'temp'):
+            (root / child_dir).mkdir()
+        env = env | {'HOME': str(root), 'USERPROFILE': str(root), 'APPDATA': str(root / 'appdata'),
+                     'LOCALAPPDATA': str(root / 'localappdata'), 'TEMP': str(root / 'temp'),
+                     'TMP': str(root / 'temp')}
         previews = [draft(args, root, env, url, events)['ms'] for _ in range(args.draft_samples)]
         previews.sort()
         p95 = previews[(len(previews) * 95 + 99) // 100 - 1]
