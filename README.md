@@ -83,6 +83,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Draft CLI, same local model, 12 distinct Python diagnostics | 11/12 accepted; all 11 passing cases passed a second timed run (299.97 ms median, 414.90 ms p95 and max, nearest rank). All 23 previews reported `submitted: false`. The JSON case omitted `JSONDecodeError`; no request timed out. |
 | Draft CLI, same local model and 12 diagnostics, explicit stdin | 10/12 accepted; 9/10 timed reruns passed (332.84 ms median, 469.31 ms p95 and max, nearest rank). All 22 previews reported `submitted: false`. Acceptance missed `JSONDecodeError` and `KeyError`; one timed rerun missed `AttributeError`. No request timed out in the completed run. |
 | CUA Driver v0.84, one background Win32 fixture button | 323.01 ms from observation through post-dispatch re-observation; test chooser, independently witnessed exactly one `WM_COMMAND` |
+| [Hosted native miss to CUA Driver v0.84](https://github.com/DrGekoz/RustDive/actions/runs/52912405063) | One owned Win32 fixture click on Server 2022: 206.13 ms from request to the independent `WM_COMMAND`; 387.86 ms to the MCP reply. Used a deterministic chooser, not live Kev. |
 | [CUA Driver v0.84 + live local Kev-0.8B](docs/rustdive-cua-benchmark.md), two background Win32 fixture controls | 2/2 acceptance effects and 20/20 timed reruns. Independent click receipt: 188.43 ms p50, 194.14 ms p95, 200.11 ms max (nearest rank). |
 | Parakeet Unified EN 0.6B Q8 CPU, one 2,475 ms WAV | Correct transcript; first two recognized words after 1,040 ms of fed audio and 1,054.34 ms of decode time; full decode 4,219.62 ms, excluding 492.44 ms model load |
 | Windows Graphics Capture, four opt-in monitor checks | 4/4 passed on the serial rerun (2.76 s total). The sequential check timed out in an earlier run; the rerun does not establish a continuous active-window feed. |
@@ -90,7 +91,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 
 An alternate prompt told the model exactly where to find the identifier in the diagnostic. It preserved the JSON identifier, but accepted only 10/12 and passed 9/10 timed reruns: it omitted the requested action for `TypeError`, `SyntaxError`, and one rerun of the required `--count` flag. The baseline harness and criteria are unchanged. These are draft-only diagnostics, not terminal collection or insertion tests.
 
-The live Kev benchmark proves selection and delivery on two owned fixture controls, not native owner routing. The Parakeet smoke feeds a WAV, not a live microphone; this CPU decode took longer than the clip. The integrated owner smoke refused to send input when Windows did not grant foreground ownership of its disposable test window. A private unswitched desktop could activate its fixture but did not establish actual foreground.
+The live Kev benchmark proves selection and delivery on two owned fixture controls. The separate hosted smoke verified native owner routing with a deterministic chooser; live Kev has not been verified in that full path. The Parakeet smoke feeds a WAV, not a live microphone; this CPU decode took longer than the clip. The local Windows 11 smoke stopped before input when its disposable fixture did not receive foreground.
 
 ```powershell
 cargo test --locked --features parakeet --lib
@@ -98,7 +99,7 @@ Set-Content -Path local-bench.toml -Value 'version = 2'
 .\target\debug\deskdive.exe bench --config local-bench.toml --output runs/local --json
 ```
 
-The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. The gate reports **0/100 accepted, 100 unrun, no timings**. The Windows 11 host has a readable input desktop but refused foreground to the disposable test window, so the native owner smoke stopped before input. A host preflight or fixture result does not count toward release acceptance.
+The [100-task corpus](tools/rustdive_desktop_cases.json) and [evidence gate](tools/README.md#real-desktop-acceptance) are available. The [RD-083 Edge pilot](docs/rustdive-desktop-results.md) passed on the hosted Windows Server 2022 desktop: RustDive followed a local link and went back; Edge independently reported the expected URL and visible heading at all three stages. This is one untimed real-application pilot, not Windows 11 acceptance or a corpus score. **The full 100-task acceptance and timed rerun are still open.**
 
 The [release acceptance contract](docs/rustdive-acceptance.md) also tracks continuous active-window streaming, live mic and physical takeover, and terminal insertion. These are not release-verified. See the [Windows smoke runner notes](tools/README.md) to reproduce the narrower checks.
 
