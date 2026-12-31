@@ -13,6 +13,11 @@ name: RustDive desktop host preflight
         type: boolean
         required: true
         default: false
+      edge_form:
+        description: "Run the untimed file-local Edge form reset pilot (RD-089) on the disposable runner"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -41,8 +46,11 @@ jobs:
           python -I -B -m unittest discover -s tools -p test_rustdive_edge_witness.py
           if errorlevel 1 exit /b 1
           python -I -B tools/rustdive_edge_acceptance.py --witness-only --scratch "%RUNNER_TEMP%"
+      - name: Prove the Edge form witness on a local file before input
+        if: inputs.edge_form
+        run: python -I -B tools/rustdive_edge_form.py --witness-only --scratch "%RUNNER_TEMP%"
       - name: Build the RustDive Windows CLI from this checkout
-        if: inputs.owner_smoke || inputs.edge_pilot
+        if: inputs.owner_smoke || inputs.edge_pilot || inputs.edge_form
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_INCREMENTAL: '0'
@@ -85,5 +93,18 @@ jobs:
           path: |
             ${{ runner.temp }}/rustdive-edge-rd083-*/execution.json
             ${{ runner.temp }}/rustdive-edge-rd083-*/witness.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Run the untimed Edge form reset pilot
+        if: inputs.edge_form
+        run: python -I -B tools/rustdive_edge_form.py --exe "%CD%\target\debug\deskdive.exe" --scratch "%RUNNER_TEMP%"
+      - name: Retain only Edge form execution and witness JSON
+        if: ${{ always() && inputs.edge_form }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustdive-edge-rd089-pilot
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd089-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd089-*/witness.json
           if-no-files-found: warn
           retention-days: 7

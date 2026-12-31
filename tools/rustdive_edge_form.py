@@ -1,0 +1,264 @@
+"""Untimed RD-089 acceptance pilot; disposable GitHub Windows Server 2022 only.
+
+Use a real Edge window with a fresh profile and a local file. The file reports
+form state through its title; it has no network witness, form navigation, or
+script-driven input. Only the real RustDive owner sends input. The harness
+checks exact process/window/title before and after its semantic read; this is
+not a claim of an atomic OS focus guarantee on a shared desktop.
+"""
+import argparse
+from contextlib import ExitStack
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+from queue import Empty
+import re
+import runpy
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+SHARED = runpy.run_path(str(HERE / 'rustdive_edge_acceptance.py'))
+Refusal, require = SHARED['Refusal'], SHARED['require']
+
+
+def form_html(token):
+    require(re.fullmatch(r'RD089-[0-9a-f]{24}', token) is not None, 'invalid_pilot_token')
+    return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Offline RustDive form</title></head><body>
+<h1>Offline RustDive form</h1>
+<form id="form" autocomplete="off"><label for="field">Local test text</label>
+<input id="field" type="text" value="start" autofocus>
+<button id="reset" type="reset">Reset</button></form>
+<script>
+const field = document.getElementById('field');
+const reset = document.getElementById('reset');
+const form = document.getElementById('form');
+const token = __PILOT_TOKEN__;
+let submissions = 0, resets = 0, violations = 0;
+form.addEventListener('submit', () => { submissions++; });
+form.addEventListener('reset', () => { resets++; });
+document.addEventListener('securitypolicyviolation', () => { violations++; });
+function onScreen(element) {
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 &&
+        document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) === element;
+}
+function observe() {
+    const value = field.value === 'start' ? 'D' : field.value === 'updated' ? 'E' : 'O';
+    const focus = document.activeElement === field ? 'I' : document.activeElement === reset ? 'B' : 'X';
+    const selected = Number(field.selectionStart === 0 && field.selectionEnd === field.value.length);
+    const visible = Number(document.visibilityState === 'visible' && document.hasFocus() &&
+        location.protocol === 'file:' && location.pathname.endsWith('/' + token + '.html') &&
+        onScreen(field) && onScreen(reset));
+    const resourceCount = performance.getEntriesByType('resource').length;
+    const receipt = `${token}-${value}${focus}${selected}${visible}-S${submissions}R${resets}C${violations}N${resourceCount}`;
+    if (document.title !== receipt) document.title = receipt;
+}
+setInterval(observe, 60);
+</script></body></html>'''.replace('__PILOT_TOKEN__', json.dumps(token))
+
+
+def decode_title(title, token):
+    match = re.fullmatch(re.escape(token) + r'-([DEO])([IBX])([01])([01])-S([0-9]{1,4})R([0-9]{1,4})C([0-9]{1,4})N([0-9]{1,4})(.{0,160})', title)
+    if not match:
+        return None
+    value, focused, selected, visible, submit, reset, csp, resource, suffix = match.groups()
+    # Only the browser's title suffix may follow the witness. Do not accept a
+    # nonce embedded in another title or an extra witness token in the suffix.
+    if suffix and (not suffix.startswith(' - ') or token in suffix or not all(c.isprintable() or c == '\u200b' for c in suffix)):
+        return None
+    return (suffix, {'value': {'D': 'default', 'E': 'edited', 'O': 'unexpected'}[value],
+                     'focus': {'I': 'field', 'B': 'reset', 'X': 'other'}[focused],
+                     'all_selected': selected == '1', 'visible': visible == '1',
+                     'submissions': int(submit), 'resets': int(reset),
+                     'csp_violations': int(csp), 'resource_requests': int(resource)})
+
+
+class Binding:
+    def __init__(self, proc, token, diagnostics):
+        self.proc, self.token, self.diagnostics = proc, token, diagnostics
+        self.hwnd, self.suffix = None, None
+
+    def sample(self):
+        require(self.proc.poll() is None, 'edge_process_exited')
+        window = SHARED['foreground']()
+        if not window['hwnd'] or window['pid'] != self.proc.pid:
+            return None
+        require(self.hwnd is None or window['hwnd'] == self.hwnd, 'owned_foreground_hwnd_changed')
+        self.diagnostics['edge_foreground_seen'] = True
+        sample = decode_title(window['title'], self.token)
+        if sample is None:
+            return None
+        suffix, state = sample
+        require(self.suffix is None or self.suffix == suffix, 'owned_title_suffix_changed')
+        self.diagnostics['last_receipt'] = state
+        require(not (state['submissions'] or state['csp_violations'] or state['resource_requests']),
+                'form_submission_or_page_resource_detected')
+        return window, suffix, state
+
+    def wait(self, value, focus, resets, selected=None):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            sample = self.sample()
+            if sample:
+                window, suffix, state = sample
+                require(state['resets'] <= resets, 'unexpected_native_reset_event')
+                if (state['visible'] and state['value'] == value and state['focus'] == focus
+                        and state['resets'] == resets and (selected is None or state['all_selected'] == selected)):
+                    self.hwnd, self.suffix = window['hwnd'], suffix
+                    return window['title'], state
+            time.sleep(.06)
+        raise Refusal('expected_visible_form_state_missing')
+
+    def assert_exact(self, title):
+        sample = self.sample()
+        require(sample is not None and self.hwnd is not None and sample[0]['title'] == title
+                and sample[2]['visible'], 'exact_foreground_form_changed_before_input')
+
+    def act(self, mcp, title, action, receipt, log):
+        # Separate app-side witness (title) and product-side observation. Do not
+        # request pixels, accept an unbound observation, or retry a refused action.
+        self.assert_exact(title)
+        meta, packet = mcp.tool('desktop_observe', {'include_image': False})
+        require(not any(item.get('type') == 'image' for item in packet.get('content', [])), 'unexpected_image')
+        window = (meta.get('semantic') or {}).get('window') or {}
+        ident = window.get('id')
+        require(isinstance(ident, str) and re.fullmatch(r'0x[0-9a-fA-F]+', ident) is not None
+                and int(ident, 16) == self.hwnd and window.get('process_id') == self.proc.pid,
+                'product_observer_not_bound_to_edge')
+        self.assert_exact(title)
+        result, packet = mcp.tool('desktop_act', {'action': action, 'return_observation': False}, allow_refusal=True)
+        state = str(result.get('state', '')).lower()
+        accepted = not packet.get('isError') and state not in ('refused', 'blocked', 'failed', 'error')
+        log.append({'action': receipt, 'owned_observer': True, 'reply_accepted': accepted})
+        require(accepted, 'rustdive_action_refused')
+
+
+def run(args, root, execution, observations):
+    require(sys.platform == 'win32' and os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true'
+            and os.environ.get('CI') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+            and os.environ.get('RUNNER_OS') == 'Windows' and os.environ.get('ImageOS') == 'win22',
+            'isolated_github_hosted_windows_2022_opt_in_required')
+    if not args.witness_only:
+        require(args.exe is not None and args.exe.is_absolute() and args.exe.is_file(), 'absolute_existing_exe_required')
+    preflight = runpy.run_path(str(HERE / 'rustdive_desktop_preflight.py'))['inspect_desktop']()
+    require(preflight['windows_build'] == 20348 and preflight['process_session'] not in (None, 0)
+            and preflight['process_session'] == preflight['console_session'] and preflight['input_desktop_readable']
+            and preflight['thread_matches_input_desktop_name'], 'not_expected_console_input_desktop')
+    execution['windows_build'] = preflight['windows_build']
+    corpus = json.loads((HERE / 'rustdive_desktop_cases.json').read_text(encoding='utf-8'))['cases']
+    matches = [(row['task_key'], row['route']) for row in corpus if row['id'] == 'RD-089']
+    require(matches == [('browser-local-form-reset', 'native')], 'unexpected_corpus_case')
+    work = root / 'work'
+    work.mkdir()
+    env = SHARED['safe_env'](work)
+    system = Path(env['SystemRoot']) / 'System32'
+    for image in ('msedge.exe', 'deskdive.exe', 'rustdive.exe'):
+        result = subprocess.check_output([str(system / 'tasklist.exe'), '/fo', 'csv', '/nh', '/fi', 'imagename eq ' + image],
+                                         env=env, timeout=6, creationflags=subprocess.CREATE_NO_WINDOW)
+        require(not any(line.lower().startswith(('"' + image + '",').encode('ascii'))
+                        for line in result.splitlines()), 'preexisting_browser_or_dive_process')
+    edge = SHARED['edge_binary']()
+    version = subprocess.check_output([str(system / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'), '-NoProfile',
+        '-NonInteractive', '-Command', '(Get-Item -LiteralPath $env:RUSTDIVE_TEST_EDGE_EXE).VersionInfo.FileVersion'],
+        env=env | {'RUSTDIVE_TEST_EDGE_EXE': str(edge)}, timeout=10,
+        creationflags=subprocess.CREATE_NO_WINDOW).decode('ascii').strip()
+    require(re.fullmatch(r'\d+\.\d+\.\d+\.\d+', version) is not None, 'edge_version_not_verified')
+    execution['app_version'] = version
+    token = 'RD089-' + secrets.token_hex(12)
+    page = work / (token + '.html')
+    page.write_text(form_html(token), encoding='utf-8')
+    config = work / 'pilot.toml'
+    config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
+    cmd = [str(edge), '--user-data-dir=' + str(work / 'edge-profile'), '--no-first-run',
+           '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-mode',
+           '--disable-features=msEdgeStartupBoost', '--disable-background-networking', '--mute-audio',
+           '--proxy-server=http://127.0.0.1:9', '--host-resolver-rules=MAP * ~NOTFOUND', '--new-window', page.as_uri()]
+    proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    binding = Binding(proc, token, execution['page_diagnostics'])
+    error = None
+    try:
+        title, state = binding.wait('default', 'field', 0)
+        observations.append({'stage': 'initial_value', **state})
+        if args.witness_only:
+            return
+        helpers = runpy.run_path(str(HERE / 'rustdive_windows_smoke.py'))
+        with ExitStack() as children:
+            client = helpers['Mcp'](children, [str(args.exe), 'mcp', '--headless', '--standalone',
+                                    '--config', str(config), '--log', 'warn'], env)
+            log = execution['actions']
+            for action, operation, value, focus, count, selected in (
+                ({'key': {'chord': ['Ctrl', 'a']}}, 'select_input_text', 'default', 'field', 0, True),
+                ({'text': 'updated'}, 'replace_with_literal', 'edited', 'field', 0, False),
+                ({'key': {'chord': ['Tab']}}, 'focus_reset', 'edited', 'reset', 0, False),
+                ({'key': {'chord': ['Space']}}, 'activate_native_reset', 'default', 'reset', 1, False),
+            ):
+                binding.act(client, title, action, operation, log)
+                title, state = binding.wait(value, focus, count, selected)
+                observations.append({'stage': operation, **state})
+            # Keep sampling briefly to detect a late second reset or submit. Not a benchmark.
+            for _ in range(4):
+                time.sleep(.08)
+                binding.assert_exact(title)
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        cleaned = False
+        if proc.poll() is None:
+            result = subprocess.run([str(system / 'taskkill.exe'), '/PID', str(proc.pid), '/T', '/F'], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+            if result.returncode == 0:
+                proc.wait(timeout=10)
+                cleaned = True
+        execution['owned_tree_cleanup_confirmed'] = cleaned
+        if cleaned:
+            shutil.rmtree(work)
+        elif error is None:
+            raise Refusal('owned_tree_cleanup_unconfirmed')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--scratch', required=True, type=Path)
+    parser.add_argument('--exe', type=Path)
+    parser.add_argument('--witness-only', action='store_true')
+    args = parser.parse_args()
+    exec_row = {'case': 'RD-089', 'kind': 'Execution', 'pilot': True, 'route': 'native',
+                'scope': 'initial-form-only' if args.witness_only else 'form-reset-pilot',
+                'status': 'failed', 'started_at': datetime.now(timezone.utc).isoformat(),
+                'actions': [], 'page_diagnostics': {}}
+    observations = []
+    root = None
+    try:
+        # Fail before any local launch or file creation on an ordinary workstation.
+        require(os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted' and os.environ.get('ImageOS') == 'win22',
+                'isolated_github_hosted_windows_2022_opt_in_required')
+        require(args.scratch.is_absolute() and args.scratch.is_dir(), 'existing_absolute_scratch_required')
+        root = Path(tempfile.mkdtemp(prefix='rustdive-edge-rd089-', dir=args.scratch))
+        run(args, root, exec_row, observations)
+        exec_row['status'] = 'witness_passed' if args.witness_only else 'passed'
+    except Refusal as exc:
+        exec_row['reason'] = str(exc)
+    except (OSError, ValueError, TypeError, Empty, subprocess.SubprocessError, RuntimeError) as exc:
+        exec_row['reason'] = 'pilot_exception:' + type(exc).__name__
+    exec_row['finished_at'] = datetime.now(timezone.utc).isoformat()
+    witness = {'case': exec_row['case'], 'kind': 'Witness', 'pilot': True, 'scope': exec_row['scope'],
+               'status': exec_row['status'], 'observations': observations}
+    if root is not None:
+        SHARED['write_record'](root / 'execution.json', exec_row)
+        SHARED['write_record'](root / 'witness.json', witness)
+    print(json.dumps({'execution': exec_row, 'witness': witness}, sort_keys=True), flush=True)
+    return int(exec_row['status'] not in ('passed', 'witness_passed'))
+
+
+if __name__ == '__main__':
+    sys.exit(main())
