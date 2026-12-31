@@ -8,6 +8,8 @@ not a claim of an atomic OS focus guarantee on a shared desktop.
 """
 import argparse
 from contextlib import ExitStack
+import ctypes as C
+from ctypes import wintypes as W
 from datetime import datetime, timezone
 import json
 import os
@@ -25,6 +27,30 @@ import time
 HERE = Path(__file__).resolve().parent
 SHARED = runpy.run_path(str(HERE / 'rustdive_edge_acceptance.py'))
 Refusal, require = SHARED['Refusal'], SHARED['require']
+
+
+def edge_file_version(path):
+    """Read the owned executable's fixed file version without launching a process."""
+    ver = C.WinDLL('version', use_last_error=True)
+    size = ver.GetFileVersionInfoSizeW
+    size.argtypes, size.restype = (W.LPCWSTR, C.POINTER(W.DWORD)), W.DWORD
+    load = ver.GetFileVersionInfoW
+    load.argtypes, load.restype = (W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID), W.BOOL
+    query = ver.VerQueryValueW
+    query.argtypes = (W.LPCVOID, W.LPCWSTR, C.POINTER(W.LPVOID), C.POINTER(W.UINT))
+    query.restype = W.BOOL
+    ignored = W.DWORD()
+    capacity = size(str(path), C.byref(ignored))
+    require(0 < capacity <= 2 * 1024 * 1024, 'edge_version_resource_unavailable')
+    buf = C.create_string_buffer(capacity)
+    require(load(str(path), 0, capacity, buf), 'edge_version_resource_read_failed')
+    data, length = W.LPVOID(), W.UINT()
+    require(query(buf, '\\', C.byref(data), C.byref(length)) and data.value is not None and length.value >= 52,
+            'edge_fixed_file_version_unavailable')
+    fixed = C.cast(data, C.POINTER(W.DWORD))
+    require(fixed[0] == 0xFEEF04BD, 'edge_fixed_file_version_invalid')
+    ms, ls = fixed[2], fixed[3]
+    return '.'.join(str(part) for part in (ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff))
 
 
 def form_html(token):
@@ -166,12 +192,7 @@ def run(args, root, execution, observations):
         require(not any(line.lower().startswith(('"' + image + '",').encode('ascii'))
                         for line in result.splitlines()), 'preexisting_browser_or_dive_process')
     edge = SHARED['edge_binary']()
-    version = subprocess.check_output([str(system / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'), '-NoProfile',
-        '-NonInteractive', '-Command', '(Get-Item -LiteralPath $env:RUSTDIVE_TEST_EDGE_EXE).VersionInfo.FileVersion'],
-        env=env | {'RUSTDIVE_TEST_EDGE_EXE': str(edge)}, timeout=10,
-        creationflags=subprocess.CREATE_NO_WINDOW).decode('ascii').strip()
-    require(re.fullmatch(r'\d+\.\d+\.\d+\.\d+', version) is not None, 'edge_version_not_verified')
-    execution['app_version'] = version
+    execution['app_version'] = edge_file_version(edge)
     token = 'RD089-' + secrets.token_hex(12)
     page = work / (token + '.html')
     page.write_text(form_html(token), encoding='utf-8')
