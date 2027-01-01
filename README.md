@@ -82,6 +82,8 @@ With the [optional Pi extension](integrations/pi/README.md), `/rustdive-draft <i
 
 For an [opt-in Hermes Ink preview](integrations/hermes/README.md), the plugin prepares a draft from the focused session's latest verified reply. Only the patched local Ink composer can stage it, and a separate mouse confirmation is required to send. The plugin has no send interface. Physical Windows input and Lemonade are not release-verified.
 
+The [experimental Lemonade pane probe](tools/README.md#numbered-agent-panes) resolves numbered slots left to right, top to bottom. In a 2×2 grid `agent 3` is bottom-left, even if another slot is not a terminal. The probe is read-only: a terminal input proxy does not verify the downstream agent editor, so it cannot authorize staging or Send.
+
 For a source build at this revision, append `--for-staging` to the JSON example to require one nonempty printable ASCII line (up to 4,096 bytes). On success the exact string is in `draft`, with `staging_eligible: true` and `submitted: false`. Newlines, terminal control characters, and oversized results are rejected, not rewritten. Use only the parsed `draft` string, not the enclosing JSON or its output newline; this flag does not authorize input or bind an editor.
 
 The [staging tests](docs/rustdive-desktop-results.md#literal-draft-staging-preview) used a deterministic responder for a separate offline Edge insertion pilot and [real Pi CLI output](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft) for a separate preview benchmark. Neither exercised terminal typing. The previously packaged Windows preview does not have `--for-staging`.

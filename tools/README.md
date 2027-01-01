@@ -98,6 +98,14 @@ Get-Content -LiteralPath "./focus-owner-$runId/rustdive-window-focus-proof.json"
 
 The hosted scenario builds a locked checkout binary on GitHub's disposable `windows-2022` runner (Windows Server 2022), with no browser setup or manual activation. It retains only the redacted focus JSON for 14 days. That report is separate from exact Windows 11 package evidence, TypeSafe live-model results, and the 100-task release corpus; it does not substitute for any of them.
 
+## Numbered agent panes
+
+`rustdive_agent_panes.py` is a read-only probe for the installed Windows Lemonade 2.8.x and trusted CUA Driver 0.84.0. Run `python -I -B tools/rustdive_agent_panes.py "agent 3" --grid 2x2 --driver <absolute-driver-exe>` from the checkout with Lemonade visible. Numbering counts all slots, including non-terminal cells; the probe refuses missing or ambiguous grids. A resolved terminal input proxy is not the actual agent composer. The probe sends neither mouse input nor text, and there is no Lemonade staging or submission route.
+
+Run `python -I -B -m unittest discover -s tools -p test_rustdive_agent_panes.py` for the offline gates. For the separate native input proof, dispatch `rustdive-desktop-preflight.yml` with `scenario=pane-owner` on a branch containing this tool. It builds the checkout and uses only a disposable Windows Server 2022 desktop, four inert Win32 editors in one owned window, and a synthetic loopback draft. The report requires the exact draft only in the intended editor for each slot, zero Enter events, and refusal when another editor acquires focus in the same window. Download `pane-owner-proof` even on failure. This fixture is not a Lemonade acceptance test or a release gate.
+
+To reproduce with the exact packaged executable on a disposable interactive Windows desktop, use `rustdive_agent_panes_smoke.py --exe <absolute-exe> --expected-sha256 <trusted-sha256> --scratch <existing-absolute-dir> --report <new-absolute-json>` with Python and pywin32. Exit 2 means setup was blocked, not that a pane was clicked. If source foreground is blocked, use the preceding source-only procedure; never activate the target yourself to make the test pass.
+
 ## Real desktop acceptance
 
 Use an isolated interactive Windows desktop with the actual apps, disposable documents and a private clipboard. The read-only host check tests the process's input desktop; the optional owned-foreground check opens and closes one fixture, but never captures or sends input. A refusal means do not run foreground-bound cases there.
