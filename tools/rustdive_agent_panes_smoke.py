@@ -177,6 +177,21 @@ def native_click_witness(before, after, hwnd):
                for h, row in earlier.items())
 
 
+def observe_native_click(initial, before, cell, read, *, settle_seconds=.25):
+    """One dispatch; bounded read-only settlement of its receiving-control event."""
+    deadline = time.monotonic() + settle_seconds
+    while True:
+        seen, rows = read()
+        witnessed = native_click_witness(before, rows, int(cell.key))
+        focused = seen.foreground and same_grid(initial.grid, seen.grid) and seen.focused_editor == cell.key
+        remaining = deadline - time.monotonic()
+        # Wait only while nothing happened. A competing event, focus or layout
+        # change ends this witness instead of letting a later event mask it.
+        if (witnessed and focused) or seen != initial or rows != before or remaining <= 0:
+            return witnessed, focused
+        time.sleep(min(.015, remaining))
+
+
 PIXEL_ONLY_OUTCOMES = {
     'Target pixels changed. The requested effect is unverified': 'pixels_changed_effect_unverified',
     'Insufficient local evidence': 'insufficient_local_evidence',
@@ -317,9 +332,10 @@ class FixtureHost:
         self.report['click_reply'] = focus.marker_reply_evidence(meta, packet)
         # Only the owned receiving editor can witness exact delivery; generic
         # pixel changes are not evidence for which pane got the click.
-        received = self.inspect()
-        witnessed = native_click_witness(baseline, self.rows, int(cell.key))
-        focused = same_grid(actual.grid, received.grid) and received.focused_editor == cell.key
+        def read():
+            return self.inspect(), self.rows
+        witnessed, focused = observe_native_click(actual, baseline, cell, read,
+                                                   settle_seconds=.25 if client_click_receipt(meta, packet) else 0)
         self.report.update(click_receiver_exact_once=witnessed, click_focused_exact_child=focused)
         focus.require(client_click_receipt(meta, packet), 'native_cell_click_receipt_unconfirmed')
         focus.require(witnessed, 'native_cell_click_receiver_unconfirmed')

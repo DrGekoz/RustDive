@@ -157,6 +157,24 @@ class StageTests(unittest.TestCase):
 
 
 class NativeClickWitnessTests(unittest.TestCase):
+    def test_click_readback_waits_for_a_pending_effect_but_not_a_wrong_receiver(self):
+        from rustdive_agent_panes_smoke import observe_native_click
+
+        cells = tuple(replace(cell, key=str(i)) for i, cell in enumerate(CELLS, 1))
+        initial = StageObservation(grid(cells), True, '2', True, '', 0)
+        before = [dict(hwnd=i, clicks=0, chars=0, enters=0, value='') for i in range(1, 5)]
+        def state(receiver):
+            return (replace(initial, focused_editor=str(receiver)),
+                    [dict(row, clicks=1) if row['hwnd'] == receiver else row for row in before])
+
+        pending_then_correct = iter([(initial, before), state(3)])
+        self.assertEqual(observe_native_click(initial, before, cells[2],
+                                              lambda: next(pending_then_correct)), (True, True))
+        wrong_then_correct = iter([state(4), state(3)])
+        self.assertEqual(observe_native_click(initial, before, cells[2],
+                                              lambda: next(wrong_then_correct)), (False, False))
+        self.assertEqual(next(wrong_then_correct), state(3))
+
     def test_only_one_click_on_the_requested_native_child_counts(self):
         from rustdive_agent_panes_smoke import native_click_witness
 
