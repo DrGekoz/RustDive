@@ -41,12 +41,26 @@ DeskDive owner → native target and motor → dispatch → independent verifica
                        │
                        └─ current target miss, no input yet
                           → CUA Driver scoped UIA snapshot
-                          → loopback SystemOne selects one bounded candidate ID
+                          → selected System One provider scores a bounded choice
                           → fresh CUA and native identity/policy checks
                           → one background invoke, then independent verification
 ```
 
-The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopback `RUSTDIVE_JEV_ENDPOINT` (the peer serves `/v1/systemone`). `RUSTDIVE_JEV_MODEL` defaults to `kev`. If either endpoint or driver is absent, normal DeskDive routing remains in place. The [CUA jev-use contract](https://github.com/trycua/cua/blob/cua-driver-rs-v0.90.0/skills/jev-use/SKILL.md) separates choose, act, and verify. A current supported single left click on a narrowly permitted native button is the initial fallback scope. A denied, stale, ambiguous, or already dispatched action cannot switch executors. No screen pixels, audio, app titles or editable values are sent to the chooser. The adapter uses current UIA snapshots, not a continuous CUA video feed.
+The optional Windows fallback requires an absolute path to a vetted `RUSTDIVE_CUA_DRIVER`. With `RUSTDIVE_JEV_PROVIDER` unset or set to `loopback`, it uses `RUSTDIVE_JEV_ENDPOINT` (a loopback peer serving `/v1/systemone`) and `RUSTDIVE_JEV_MODEL` (default `kev`), without authentication. Without a configured local endpoint or driver, normal DeskDive routing remains in place.
+
+To opt in to hosted TypeSafe Jev on Windows, launch RustDive from a PowerShell session that already has `TYPESAFE_API_KEY` in its process environment:
+
+```powershell
+$env:RUSTDIVE_CUA_DRIVER = 'C:/tools/cua-driver.exe'
+$env:RUSTDIVE_JEV_PROVIDER = 'typesafe'
+.\target\debug\deskdive.exe run --text-only
+```
+
+If you unpacked a RustDive Windows preview, use `.\RustDive.exe run --text-only` instead of the debug build path.
+
+Hosted mode uses the same TypeSafe System One API as JevDive: `https://api.typesafe.ai/v1/systemone`, model `jev-latest`, and the process key for authentication. Set the variables before starting the RustDive owner; a running owner does not pick up a new shell's environment. Hosted mode ignores the loopback endpoint and model settings. On a qualifying native target miss with exactly one eligible match, the Choice sends only the fixed allowlisted requested label, the matched native control role, and constant question criteria. Screenshots, audio, raw user input, editable values, other control labels, window titles and identifiers, and terminal data are not sent. Hosted charges may apply. A refusal or provider error does not switch providers or dispatch input.
+
+The [CUA jev-use contract](https://github.com/trycua/cua/blob/cua-driver-rs-v0.90.0/skills/jev-use/SKILL.md) separates choose, act, and verify. Native routing stays first. The fallback is limited to a single left click on an allowlisted native control. A denied, stale, ambiguous, or already dispatched action cannot switch executors. The adapter uses current UIA snapshots, not a continuous CUA video feed.
 
 The Windows orb keeps the editor and Stop within reach. Ordinary speech and reply previews use the click-through annotation canvas; editor, policy and confirmation surfaces remain inherited controls. Windows hardware takeover, double-Escape and sensitive-boundary behavior come from DeskDive; see [upstream architecture](docs/architecture.md).
 
@@ -60,7 +74,7 @@ Provide exactly one source: `--context-file <FILE>` or an explicit pipe/redirect
 
 The [literal-staging candidate](docs/rustdive-desktop-results.md#literal-draft-staging-preview) adds opt-in single-line validation and accepts [real Pi CLI output](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft) through stdin. On Server 2022, a separate test harness staged an exact draft from a deterministic responder into an owned offline Edge field with zero Enter or submit events. This candidate is not in the downloadable preview; the Pi test never typed into a terminal.
 
-To use a registered HTTPS provider, explicitly pass `--allow-remote` for that invocation. Remote drafting receives the supplied context and instruction; inspect both first. Arbitrary custom endpoints are loopback-only. The inherited DeskDive advanced routes remain configurable and may send media when explicitly configured; that is separate from RustDive's local fallback and draft command.
+To use a registered HTTPS provider, explicitly pass `--allow-remote` for that invocation. Remote drafting receives the supplied context and instruction; inspect both first. Arbitrary custom endpoints are loopback-only. The inherited DeskDive advanced routes remain configurable and may send media when explicitly configured; that is separate from RustDive's bounded fallback and draft command.
 
 The draft catalog includes OpenAI, Anthropic, Gemini, xAI, Groq, Mistral, Together, OpenRouter, Magnitude, Ollama, LM Studio, Fireworks, DeepInfra, GitHub Models, NVIDIA, and custom loopback. Subscription/CLI bridges are not verified. Credentials are not copied into the repo.
 
@@ -104,6 +118,17 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 An alternate prompt told the model exactly where to find the identifier in the diagnostic. It preserved the JSON identifier, but accepted only 10/12 and passed 9/10 timed reruns: it omitted the requested action for `TypeError`, `SyntaxError`, and one rerun of the required `--count` flag. The baseline harness and criteria are unchanged. These are draft-only diagnostics, not terminal collection or insertion tests.
 
 The live Kev benchmark proves selection and delivery on two owned fixture controls. The separate hosted smoke verified native owner routing with a deterministic chooser; live Kev has not been verified in that full path. The Parakeet checks use a WAV or a non-default virtual cable, not a physical microphone. The local Windows 11 desktop smoke stopped before input when its disposable fixture did not receive foreground.
+
+The ignored TypeSafe smoke is separate from ordinary Cargo/CI runs. In a disposable interactive Windows session, set the two hosted environment variables above and have `TYPESAFE_API_KEY` already in the environment. You do not need to launch the app. The smoke uses Python 3 and attempts one hosted Choice for synthetic `zoom in`. To pass, it must witness exactly one independent `WM_COMMAND` from the freshly owned background button, no duplicate receipt, and unchanged foreground and focus. This is adapter-only, not native-owner routing, a real-desktop benchmark, or release acceptance. Hosted charges may apply.
+
+The combined Windows preview (`c9e9e9a`) passed that live TypeSafe smoke with CUA Driver v0.84.0 and no loopback endpoint configured: the `zoom in` fixture recorded one `WM_COMMAND`, no duplicate, and unchanged foreground/focus. The same preview passed 12 offline CUA tests and 2 native-admission guard tests. Strict combined Clippy reported an unchanged Frame Tap lint; this is not a full-suite or release pass.
+
+```powershell
+$env:RUSTDIVE_SMOKE_PYTHON = 'C:/tools/python.exe'
+$env:RUSTDIVE_TYPESAFE_SMOKE = '1'
+Remove-Item Env:RUSTDIVE_JEV_ENDPOINT -ErrorAction SilentlyContinue
+cargo test --locked --features parakeet --lib rustdive::cua::windows_smoke::cua_owned_win32_button_typesafe_choice -- --ignored --exact --nocapture
+```
 
 ```powershell
 cargo test --locked --features parakeet --lib
