@@ -232,6 +232,9 @@ pub enum Command {
         /// Authorize sending only the explicit context and instruction to the registered HTTPS provider.
         #[arg(long)]
         allow_remote: bool,
+        /// Require a single printable ASCII line in the JSON preview. Does not authorize input.
+        #[arg(long, requires = "json")]
+        for_staging: bool,
     },
     /// Check the desktop, audio tools, local workers and model configuration.
     #[command(after_help = examples!("doctor --all-routes", "doctor --json | jq .", "doctor --config deskdive.example.toml"))]

@@ -1207,6 +1207,16 @@ impl AppConfig {
         if !(1..=crate::surface::frame::MAX_FPS).contains(&self.frame_tap.max_fps) {
             return Err(invalid("frame_tap.max_fps must be between 1 and 30"));
         }
+        if self.frame_tap.foreground_window
+            && (!cfg!(windows)
+                || !self.frame_tap.enabled
+                || self.surface.source != SurfaceSource::Native
+                || self.privacy.allowed_apps.is_empty())
+        {
+            return Err(invalid(
+                "frame_tap.foreground_window requires Windows, an enabled native frame tap and privacy.allowed_apps",
+            ));
+        }
         if self.surface.source == SurfaceSource::External && self.surface.external.is_none() {
             return Err(invalid(
                 "External surface requires surface.external.program",

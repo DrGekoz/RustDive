@@ -2,7 +2,9 @@
 use super::DaemonServer;
 use crate::{
     daemon::ipc::IPC_CLIENT_TIMEOUT,
-    desktop::{CheckResult, DesktopBackend, EntryState, Rect, TextEntryEvidence},
+    desktop::{
+        CheckResult, DesktopBackend, EntryState, ForegroundWindowFeed, Rect, TextEntryEvidence,
+    },
     models::FrameView,
     overlay::FrameTapState,
     surface::{
@@ -131,19 +133,29 @@ impl DaemonServer {
         desktop: &dyn DesktopBackend,
         source: Rect,
         handoff: &watch::Receiver<bool>,
+        window: Option<&dyn ForegroundWindowFeed>,
     ) -> io::Result<TapEvidence> {
         let overlay = &self.0.overlay;
         if *handoff.borrow() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        if !matches!(
-            timeout(
-                crate::subprocess::STATELESS_TIMEOUT,
-                desktop.text_entry_evidence()
+        let clear = if let Some(window) = window {
+            matches!(
+                timeout(crate::subprocess::STATELESS_TIMEOUT, window.clear_entry()).await,
+                Ok(Ok(()))
             )
-            .await,
-            Ok(Ok(TextEntryEvidence::Clear))
-        ) || !desktop.capabilities().capture_exclusion
+        } else {
+            matches!(
+                timeout(
+                    crate::subprocess::STATELESS_TIMEOUT,
+                    desktop.text_entry_evidence()
+                )
+                .await,
+                Ok(Ok(TextEntryEvidence::Clear))
+            )
+        };
+        if !clear
+            || !desktop.capabilities().capture_exclusion
             || !overlay.is_visible_surface()
             || !overlay
                 .hud_diagnostics()
@@ -152,7 +164,14 @@ impl DaemonServer {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let coverage = desktop.check_app_exclusion(source, &self.0.privacy.excluded_apps);
+        // A window WGC item cannot contain overlapping desktop windows. Its
+        // own allowlist, focus, affinity and geometry are checked on the pin.
+        // The inherited monitor path still checks the whole desktop source.
+        let coverage = match window {
+            Some(window) if window.bounds() == source && window.current() => CheckResult::Matched,
+            Some(_) => return Err(io::ErrorKind::PermissionDenied.into()),
+            None => desktop.check_app_exclusion(source, &self.0.privacy.excluded_apps),
+        };
         if coverage != CheckResult::Matched || handoff.has_changed().unwrap_or(true) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -183,6 +202,15 @@ impl DaemonServer {
         let binding = connection.binding();
         let tap = Arc::new(Mutex::new(FrameTap::new(Default::default())));
         let mut stream = TapStream::new(connection.clone(), stream, tap.clone())?;
+        let mut window = if self.0.frame_tap.foreground_window {
+            Some(
+                desktop
+                    .open_foreground_window_feed()
+                    .map_err(io::Error::other)?,
+            )
+        } else {
+            None
+        };
         // Never reuse this connection across a handoff, even if Resume races a wakeup.
         let mut changed = handoff.clone();
         let mut stopped = std::pin::pin!(async {
@@ -203,50 +231,70 @@ impl DaemonServer {
             tokio::select! {
                 biased;
                 _ = &mut stopped => return Ok(()),
+                closed = stream.idle_disconnect(), if window.is_some() => return closed,
                 _ = tokio::time::sleep_until(pacer.due_at(Instant::now()).unwrap()) => {}
             }
             FramePacer::next_capture(std::slice::from_mut(&mut pacer), Instant::now());
-            let mut hide_requested = false;
-            let capture = async {
-                hide_requested = true;
-                overlay.hide_for_capture().await.map_err(io::Error::other)?;
-                if handoff.has_changed().unwrap_or(true)
-                    || !overlay
-                        .hud_diagnostics()
-                        .is_some_and(keeps_indicator_visible)
-                {
+            let (bounds, frame) = if let Some(window) = &mut window {
+                let bounds = window.bounds();
+                let sample = tokio::select! {
+                    biased;
+                    _ = &mut stopped => return Ok(()),
+                    closed = stream.idle_disconnect() => return closed,
+                    result = async {
+                        self.tap_evidence(desktop, bounds, &handoff, Some(&**window)).await?;
+                        timeout(Duration::from_secs(1), window.next_frame())
+                            .await?.map_err(io::Error::other)
+                    } => result?,
+                };
+                let Some(image) = sample else {
+                    continue;
+                };
+                (bounds, Arc::new(image))
+            } else {
+                let mut hide_requested = false;
+                let capture = async {
+                    hide_requested = true;
+                    overlay.hide_for_capture().await.map_err(io::Error::other)?;
+                    if handoff.has_changed().unwrap_or(true)
+                        || !overlay
+                            .hud_diagnostics()
+                            .is_some_and(keeps_indicator_visible)
+                    {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    desktop
+                        .observe_passive(request.clone())
+                        .await
+                        .map_err(io::Error::other)
+                };
+                // Revoke immediately even during restoration, then finish the same restore.
+                let mut restore = std::pin::pin!(async { overlay.restore_after_capture().await });
+                let observation = tokio::select! {
+                    biased;
+                    _ = &mut stopped => {
+                        if hide_requested {
+                            let _ = restore.await;
+                        }
+                        return Ok(());
+                    }
+                    result = async {
+                        let sample = timeout(Duration::from_secs(1), capture).await;
+                        (&mut restore).await.map_err(io::Error::other)?;
+                        sample?
+                    } => result?,
+                };
+                if observation.observation_id != 0 {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
-                desktop
-                    .observe_passive(request.clone())
-                    .await
-                    .map_err(io::Error::other)
+                (observation.bounds, observation.frame)
             };
-            // Revoke immediately even during restoration, then finish the same restore.
-            let mut restore = std::pin::pin!(async { overlay.restore_after_capture().await });
-            let frame = tokio::select! {
-                biased;
-                _ = &mut stopped => {
-                    if hide_requested {
-                        let _ = restore.await;
-                    }
-                    return Ok(());
-                }
-                result = async {
-                    let sample = timeout(Duration::from_secs(1), capture).await;
-                    (&mut restore).await.map_err(io::Error::other)?;
-                    sample?
-                } => result?,
-            };
-            if frame.observation_id != 0
-                || !connection.accepts(binding)
-                || desktop.binding().reference != binding.surface
-            {
+            if !connection.accepts(binding) || desktop.binding().reference != binding.surface {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
+            let window = window.as_deref();
             let send = async {
-                let bounds = frame.bounds;
-                let evidence = self.tap_evidence(desktop, bounds, &handoff).await?;
+                let evidence = self.tap_evidence(desktop, bounds, &handoff, window).await?;
                 if sequence == 0 {
                     {
                         let mut tap = tap.lock().unwrap();
@@ -269,7 +317,7 @@ impl DaemonServer {
                     stream_generation: binding.connection_id,
                     sequence,
                 };
-                let (width, height) = frame.frame.dimensions();
+                let (width, height) = frame.dimensions();
                 let metadata = FrameMetadata {
                     binding: binding.surface,
                     frame: number,
@@ -284,7 +332,7 @@ impl DaemonServer {
                 let payload = tokio::task::spawn_blocking(move || {
                     // Pack directly into the shared RGB3 slice, even when
                     // another recipient still owns the original RGBA raster.
-                    let (rgba, _) = frame.frame.as_raw().as_chunks::<4>();
+                    let (rgba, _) = frame.as_raw().as_chunks::<4>();
                     rgba[..pixels]
                         .iter()
                         .flat_map(|&[r, g, b, _]| [r, g, b])
@@ -296,19 +344,19 @@ impl DaemonServer {
                     payload,
                     metadata,
                 };
-                let evidence = self.tap_evidence(desktop, bounds, &handoff).await?;
+                let evidence = self.tap_evidence(desktop, bounds, &handoff, window).await?;
                 tap.lock()
                     .unwrap()
                     .enqueue(frame, FrameView::Clean, evidence)
                     .map_err(io::Error::other)?;
-                let evidence = self.tap_evidence(desktop, bounds, &handoff).await?;
+                let evidence = self.tap_evidence(desktop, bounds, &handoff, window).await?;
                 let mut delivery = std::pin::pin!(stream.deliver(evidence));
                 loop {
                     tokio::select! {
                         biased;
                         result = &mut delivery => break result,
                         _ = tokio::time::sleep(Duration::from_millis(100)) => {
-                            self.tap_evidence(desktop, bounds, &handoff).await?;
+                            self.tap_evidence(desktop, bounds, &handoff, window).await?;
                         }
                     }
                 }
@@ -427,7 +475,7 @@ mod tests {
             height: 1,
         };
         let denied = server
-            .tap_evidence(desktop.as_ref(), source, &isolate.subscribe())
+            .tap_evidence(desktop.as_ref(), source, &isolate.subscribe(), None)
             .await;
         assert_eq!(
             denied.err().unwrap().kind(),

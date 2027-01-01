@@ -16,7 +16,7 @@ RustDive is a direct fork of [DeskDive](https://github.com/lymvista/DeskDive) at
 
 [Download the verified unsigned Windows x64 preview](docs/rustdive-desktop-results.md#windows-package-preview) or build from source. This is an Actions artifact, not a signed installer or a desktop release.
 
-On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. The Cargo binary target keeps its upstream name for MCP compatibility; its CLI identifies as RustDive.
+On Windows x64, use stable Rust with the MSVC C++ and Windows SDK toolchain. Source builds keep `deskdive.exe` for upstream MCP compatibility; the Windows ZIP contains `RustDive.exe`. Both report `rustdive` in `--version`, and this source branch shows the invoked executable in `--help` examples. From a PowerShell working directory, use `./RustDive.exe` for the extracted ZIP.
 
 ```powershell
 cargo build --locked --bins
@@ -32,7 +32,7 @@ cargo build --locked --features parakeet --bins
 .\target\debug\deskdive.exe run --parakeet-model C:/models/parakeet-unified-en-0.6b-Q8_0.gguf
 ```
 
-The Parakeet route uses local CPU inference. Two recognized words can start one cancellable, read-only preview capture while listening. The partial transcript cannot authorize input. A complete utterance still goes through DeskDive's normal owner and policy. See [Windows setup](docs/windows.md) for inherited OS requirements.
+The Parakeet route uses local CPU inference. On Windows, two recognized words can start one read-only preview capture while listening. Cancellation follows that request into the Win32 capture worker; it skips queued work, discards cancelled frames, and leaves other captures alone. The partial transcript cannot authorize input. A complete utterance still goes through DeskDive's normal owner and policy. See [Windows setup](docs/windows.md) for inherited OS requirements.
 
 ## Control path
 
@@ -50,6 +50,8 @@ The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopbac
 
 The Windows orb keeps the editor and Stop within reach. Ordinary speech and reply previews use the click-through annotation canvas; editor, policy and confirmation surfaces remain inherited controls. Windows hardware takeover, double-Escape and sensitive-boundary behavior come from DeskDive; see [upstream architecture](docs/architecture.md).
 
+On this source branch, the optional [foreground-window Frame Tap](docs/configuration.md#privacy-boundaries-surface-frame-tap-events-companion-and-voice-output) streams fresh Windows Graphics Capture frames from one allowlisted foreground app to an authenticated local subscriber. It is off by default and never substitutes monitor pixels or follows another app after losing the window pin. It does not feed pixels to the Jev selector. The earlier downloadable preview does not include this change.
+
 ## Opera GX alongside Edge
 
 On Windows, use `Opera GX` when naming the browser to RustDive. The native launcher and focus route distinguish GX from ordinary Opera even though both use `opera.exe`. The same instant commands as Edge are available: next/previous tab, select all, reload, back, forward, and find. On a verified foreground GX window, next and previous use its direct adjacent-tab shortcuts; explicitly requested key chords and other browsers are unchanged. This does not make GX the default browser or change the native-first/CUA fallback rules.
@@ -62,9 +64,15 @@ The [Opera GX parity checklist](tools/README.md#opera-gx-browser-parity) mirrors
 .\target\debug\deskdive.exe draft --provider ollama --model your-local-model --context-file terminal-output.txt --instruction "Ask for a focused regression test" --json
 ```
 
-Provide exactly one source: `--context-file <FILE>` or an explicit pipe/redirect with `--context-stdin`. The context must be UTF-8, at most 48 KiB. The command sends only the supplied text and instruction to the selected provider and prints a reviewable draft. It never types, presses Enter, or submits. Automatic extraction from a live terminal and insertion into a verified field are not part of this preview.
+Provide exactly one source: `--context-file <FILE>` or an explicit pipe/redirect with `--context-stdin`. The context must be UTF-8, at most 48 KiB. The command sends only the supplied text and instruction to the selected provider and prints a reviewable draft. It never types, presses Enter, or submits. It does not read arbitrary terminal windows or insert anything into them.
 
-The [literal-staging candidate](docs/rustdive-desktop-results.md#literal-draft-staging-preview) adds opt-in single-line validation and accepts [real Pi CLI output](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft) through stdin. On Server 2022, a separate test harness staged an exact draft from a deterministic responder into an owned offline Edge field with zero Enter or submit events. This candidate is not in the downloadable preview; the Pi test never typed into a terminal.
+With the [optional Pi extension](integrations/pi/README.md), `/rustdive-draft <instruction>` reads the latest completed reply from that Pi session and shows a local draft. Choosing **Stage in Pi editor** places the literal line in the same editor; it does not submit. The Windows 11 ConPTY test verified cancellation while typing, multiline refusal and exact editor staging with no second Pi model request. It did not test external Windows Terminal pane discovery.
+
+For an [opt-in Hermes Ink preview](integrations/hermes/README.md), the plugin prepares a draft from the focused session's latest verified reply. Only the patched local Ink composer can stage it, and a separate mouse confirmation is required to send. The plugin has no send interface. Physical Windows input and Lemonade are not release-verified.
+
+For a source build at this revision, append `--for-staging` to the JSON example to require one nonempty printable ASCII line (up to 4,096 bytes). On success the exact string is in `draft`, with `staging_eligible: true` and `submitted: false`. Newlines, terminal control characters, and oversized results are rejected, not rewritten. Use only the parsed `draft` string, not the enclosing JSON or its output newline; this flag does not authorize input or bind an editor.
+
+The [staging tests](docs/rustdive-desktop-results.md#literal-draft-staging-preview) used a deterministic responder for a separate offline Edge insertion pilot and [real Pi CLI output](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft) for a separate preview benchmark. Neither exercised terminal typing. The previously packaged Windows preview does not have `--for-staging`.
 
 To use a registered HTTPS provider, explicitly pass `--allow-remote` for that invocation. Remote drafting receives the supplied context and instruction; inspect both first. Arbitrary custom endpoints are loopback-only. The inherited DeskDive advanced routes remain configurable and may send media when explicitly configured; that is separate from RustDive's local fallback and draft command.
 
@@ -95,7 +103,8 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Draft CLI, live Qwen2.5-Coder-7B-Instruct Q4_K_M via local llama.cpp | 2/3 exact-diagnostic checks passed (998.37 and 1,563.89 ms). The cold JSON case took 7,183.63 ms and paraphrased the error instead of naming `JSONDecodeError`. All three returned previews without submitting. |
 | Draft CLI, same local model, 12 distinct Python diagnostics | 11/12 accepted; all 11 passing cases passed a second timed run (299.97 ms median, 414.90 ms p95 and max, nearest rank). All 23 previews reported `submitted: false`. The JSON case omitted `JSONDecodeError`; no request timed out. |
 | Draft CLI, same local model and 12 diagnostics, explicit stdin | 10/12 accepted; 9/10 timed reruns passed (332.84 ms median, 469.31 ms p95 and max, nearest rank). All 22 previews reported `submitted: false`. Acceptance missed `JSONDecodeError` and `KeyError`; one timed rerun missed `AttributeError`. No request timed out in the completed run. |
-| [Actual Pi CLI output to RustDive draft](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft) | Local Gemma 4 E4B passed 12/12 acceptance and 12/12 timed drafts on each of two runs: 2.27 s p50 / 2.39 s p95 and 2.29 s / 2.43 s on the repeat. Other model/prompt combinations failed acceptance; no terminal typing or submission was tested. |
+| [Actual Pi CLI output to RustDive draft](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft) | Local Gemma 4 E4B passed 12/12 acceptance and 12/12 timed drafts on each of two runs. An independently rebuilt preview repeated the pass at 2.29 s p50 / 2.54 s p95. No terminal typing or submission was tested. |
+| [Windows Terminal, read-only hosted probe](docs/rustdive-desktop-results.md#windows-terminal-pane-read-only-preflight) | The signed app and console source ran on Server 2022. The native verifier read bounded visible ranges, but did not match the diagnostic to the focused pane; no input was sent. Not Windows 11 acceptance. |
 | CUA Driver v0.84, one background Win32 fixture button | 323.01 ms from observation through post-dispatch re-observation; test chooser, independently witnessed exactly one `WM_COMMAND` |
 | [Hosted native miss to CUA Driver v0.84](https://github.com/DrGekoz/RustDive/actions/runs/52912405063) | One owned Win32 fixture click on Server 2022: 206.13 ms from request to the independent `WM_COMMAND`; 387.86 ms to the MCP reply. Used a deterministic chooser, not live Kev. |
 | [Repeated native-owner fallback benchmark](docs/rustdive-desktop-results.md#native-owner-fallback-repeated-fixture-benchmark) | Two Server 2022 runs each passed 2 untimed acceptance checks and 20 timed clicks. Independent click: 144.03 / 147.98 ms p50 / p95, then 148.70 / 154.52 ms on the repeat. Deterministic chooser, not live Kev. |
@@ -105,7 +114,7 @@ All runs used the same Windows host and inherited capture benchmark. The HUD fol
 | Parakeet Unified EN 0.6B Q8 CPU, one 2,475 ms WAV | Correct transcript; first two recognized words after 1,040 ms of fed audio and 1,054.34 ms of decode time; full decode 4,219.62 ms, excluding 492.44 ms model load |
 | [Windows native virtual-audio capture into Parakeet](docs/rustdive-desktop-results.md#native-wasapi-capture-to-local-parakeet) | One synthetic phrase passed acceptance and all 3 timed replays; silence did not transcribe. Median 880 ms to the first two words and 2,923 ms to the exact final, from the first qualifying capture packet. |
 | Windows Graphics Capture, four opt-in monitor checks | 4/4 passed on the serial rerun (2.76 s total). The sequential check timed out in an earlier run; the rerun does not establish a continuous active-window feed. |
-| Windows Graphics Capture, exact-window hardware proof | One in-memory WinRT capture session received two different, independently painted frames from its own Win32 window (0.47 s total test time). The fixture did not take focus; the production capture path is unchanged. |
+| Windows Graphics Capture, persistent window fixture | The new WinRT stream received 20/20 distinct paints from one owned Win32 window in one session and rejected samples after pin refusal or cancellation. The fixture did not take focus or exercise an arbitrary app, the real foreground pin, or its HUD. |
 
 An alternate prompt told the model exactly where to find the identifier in the diagnostic. It preserved the JSON identifier, but accepted only 10/12 and passed 9/10 timed reruns: it omitted the requested action for `TypeError`, `SyntaxError`, and one rerun of the required `--count` flag. The baseline harness and criteria are unchanged. These are draft-only diagnostics, not terminal collection or insertion tests.
 

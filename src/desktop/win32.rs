@@ -7,6 +7,7 @@ mod input;
 mod launcher;
 pub(crate) mod pixels;
 pub(crate) mod wgc;
+mod window_feed;
 
 use std::{
     io,
@@ -442,6 +443,7 @@ struct FrameRequest {
     bounds: Rect,
     output: (u32, u32),
     epoch: u64,
+    cancel: Option<CancellationToken>,
     reply: std::sync::mpsc::SyncSender<Result<RgbaImage, DesktopError>>,
 }
 
@@ -457,8 +459,8 @@ impl FrameWorker {
             .spawn(move || {
                 let mut cache = wgc::Observations::default();
                 while let Ok(request) = receiver.recv() {
-                    let read = captures.begin();
-                    let result = if read.epoch() != request.epoch {
+                    let read = captures.begin_with_cancel(request.cancel);
+                    let result = if read.retired() || read.epoch() != request.epoch {
                         Err(DesktopError::Cancelled)
                     } else {
                         let result = clean_frame(&mut cache, request.bounds, request.output, &read);
@@ -491,6 +493,9 @@ impl Win32Desktop {
         output: (u32, u32),
         read: &capture::Read<'_>,
     ) -> Result<RgbaImage, DesktopError> {
+        if read.retired() {
+            return Err(DesktopError::Cancelled);
+        }
         let worker = self
             .worker
             .get_or_init(|| FrameWorker::new(Arc::clone(&self.captures)))
@@ -506,6 +511,7 @@ impl Win32Desktop {
                 bounds,
                 output,
                 epoch: read.epoch(),
+                cancel: read.cancel.clone(),
                 reply,
             })
             .map_err(|_| stopped())?;
@@ -546,6 +552,9 @@ fn clean_frame(
         wgc_display,
     };
     coverage.check()?;
+    if read.retired() {
+        return Err(DesktopError::Cancelled);
+    }
     let frame = match source {
         Some(capture) => capture
             .observe(&guard, output, Some(read))
@@ -559,11 +568,18 @@ fn clean_frame(
             "Display changed during capture".into(),
         ));
     }
+    if read.retired() {
+        return Err(DesktopError::Cancelled);
+    }
     Ok(frame)
 }
 
 impl Driver for Win32Desktop {
     const NATIVE_SEMANTICS: bool = true;
+
+    fn foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        window_feed::open(self)
+    }
 
     fn core(&self) -> &DesktopCore {
         &self.core
@@ -592,10 +608,22 @@ impl Driver for Win32Desktop {
     }
 
     fn capture_scaled(&self, bounds: Rect, output: (u32, u32)) -> Result<RgbaImage, DesktopError> {
+        self.capture_scaled_cancellable(bounds, output, None)
+    }
+
+    fn capture_scaled_cancellable(
+        &self,
+        bounds: Rect,
+        output: (u32, u32),
+        cancel: Option<&CancellationToken>,
+    ) -> Result<RgbaImage, DesktopError> {
         // The blocking reader can outlive a cancelled observe() future. Nest
         // its own acknowledgement with Work/Watcher, also covering direct reads.
         AFTER_CAPTURE.set(false);
-        let read = self.captures.begin();
+        let read = self.captures.begin_with_cancel(cancel.cloned());
+        if read.retired() {
+            return Err(DesktopError::Cancelled);
+        }
         let hook = VISIBILITY_HOOK.lock().unwrap().clone();
         let result = if let Some(hook) = hook {
             let result = hook(true)
@@ -926,6 +954,7 @@ fn capture_worker_rejects_requests_retired_before_dispatch() {
             },
             output: (1, 1),
             epoch: stale.epoch(),
+            cancel: None,
             reply,
         })
         .unwrap();
@@ -934,6 +963,42 @@ fn capture_worker_rejects_requests_retired_before_dispatch() {
         Ok(Err(DesktopError::Cancelled))
     ));
     drop(stale);
+    drop(worker);
+    assert!(captures.idle());
+}
+
+#[cfg(test)]
+#[test]
+fn capture_worker_refuses_cancelled_speculation_without_retiring_other_reads() {
+    let captures = Arc::new(capture::Captures::default());
+    let worker = FrameWorker::new(Arc::clone(&captures)).unwrap();
+    let other = captures.begin();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let (reply, rx) = std::sync::mpsc::sync_channel(1);
+    worker
+        .sender
+        .as_ref()
+        .unwrap()
+        .send(FrameRequest {
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            output: (1, 1),
+            epoch: other.epoch(),
+            cancel: Some(cancel),
+            reply,
+        })
+        .unwrap();
+    assert!(matches!(
+        rx.recv_timeout(std::time::Duration::from_secs(5)),
+        Ok(Err(DesktopError::Cancelled))
+    ));
+    assert!(!other.retired());
+    drop(other);
     drop(worker);
     assert!(captures.idle());
 }

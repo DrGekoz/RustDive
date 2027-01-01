@@ -681,7 +681,7 @@ fn enumerate_visible_windows() -> Result<Vec<FocusCandidate>, DesktopError> {
     })
 }
 
-fn parse_hwnd_id(id: &str) -> Option<usize> {
+pub(super) fn parse_hwnd_id(id: &str) -> Option<usize> {
     let trimmed = id.trim();
     let value = if let Some(hex) = trimmed
         .strip_prefix("0x")

@@ -13,7 +13,7 @@ use std::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::{FreeLibrary, HMODULE, POINT},
+        Foundation::{FreeLibrary, HMODULE, HWND, POINT},
         Graphics::Gdi::*,
         System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
     },
@@ -151,8 +151,37 @@ struct Size {
 #[repr(C)]
 struct ItemFactory {
     base: IUnknown_Vtbl,
-    for_window: usize,
+    for_window: unsafe extern "system" fn(Raw, HWND, Key, Out) -> i32,
     for_monitor: unsafe extern "system" fn(Raw, HMONITOR, Key, Out) -> i32,
+}
+
+#[repr(C)]
+struct Item {
+    base: IInspectable_Vtbl,
+    display_name: usize,
+    size: unsafe extern "system" fn(Raw, *mut Size) -> i32,
+}
+
+fn window_item(rt: &WinRt, hwnd: HWND) -> Result<(Com<Item>, Size)> {
+    let factory = rt.factory::<ItemFactory>(
+        "Windows.Graphics.Capture.GraphicsCaptureItem",
+        GUID::from_u128(0x3628e81b_3cac_4c60_b7f4_23ce0e0c3356),
+    )?;
+    static CAPTURE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    retain_capture_module(&CAPTURE, factory.v().for_window as *const u16)?;
+    let iid = GUID::from_u128(0x79c3f95b_31f7_4ec2_a464_632ef5d30760);
+    let item = Com::<Item>::new("CreateForWindow", |out| unsafe {
+        (factory.v().for_window)(factory.0, hwnd, &iid, out)
+    })?;
+    let mut size = Size {
+        width: 0,
+        height: 0,
+    };
+    check(
+        unsafe { (item.v().size)(item.0, &mut size) },
+        "GraphicsCaptureItem.Size",
+    )?;
+    Ok((item, size))
 }
 
 #[repr(C)]
@@ -463,7 +492,7 @@ impl Wgc {
         Self::open(Rc::clone(&gpu), &item, area)
     }
 
-    fn open(gpu: Rc<Gpu>, item: &Com<IInspectable_Vtbl>, area: Rect) -> Result<Self> {
+    fn open<T>(gpu: Rc<Gpu>, item: &Com<T>, area: Rect) -> Result<Self> {
         let device = &gpu.device;
         let rt = &gpu._rt;
         let wrap: Get = unsafe { gpu._d3d.symbol(c"CreateDirect3D11DeviceFromDXGIDevice")? };
@@ -533,7 +562,7 @@ impl Wgc {
             "ContentSize",
         )?;
         if size != self.size {
-            return Err(Error::Invalid("Monitor dimensions changed during capture"));
+            return Err(Error::Invalid("Source dimensions changed during capture"));
         }
         let surface = Com::<IInspectable_Vtbl>::new("Surface", |out| unsafe {
             (frame.v().surface)(frame.0, out)
@@ -821,6 +850,94 @@ fn without_cursor(capture: Wgc) -> Result<Wgc> {
     Ok(capture)
 }
 
+/// A single window pool and readback texture survive between authorised reads.
+/// The caller checks window identity, privacy and geometry before opening.
+pub(super) struct WindowStream {
+    capture: Wgc,
+    started: bool,
+}
+
+impl WindowStream {
+    pub(super) fn open(hwnd: HWND, area: Rect) -> Result<Self> {
+        let gpu = Gpu::new(WinRt::new()?)?;
+        let (item, size) = window_item(&gpu._rt, hwnd)?;
+        if size.width <= 0
+            || size.height <= 0
+            || (size.width as u32, size.height as u32) != (area.width, area.height)
+        {
+            return Err(Error::Invalid("Window capture geometry not verified"));
+        }
+        let capture = without_cursor(Wgc::open(Rc::clone(&gpu), &item, area)?)?;
+        Ok(Self {
+            capture,
+            started: false,
+        })
+    }
+
+    pub(super) fn sample(
+        &mut self,
+        read: &capture::Read<'_>,
+        current: impl Fn() -> bool,
+    ) -> Result<Option<RgbaImage>> {
+        if !current() || read.retired() {
+            return Err(Error::Retired);
+        }
+        let minimum = barrier()?;
+        if !self.started {
+            self.capture.start()?;
+            self.started = true;
+        }
+        let fresh_until = Instant::now() + Duration::from_millis(180);
+        let source = loop {
+            if !current() || read.retired() {
+                return Err(Error::Retired);
+            }
+            if let Some(frame) = self.capture.next(Some(minimum))? {
+                break frame;
+            }
+            if Instant::now() >= fresh_until {
+                // Static windows need not produce a frame. Do not send a repeat.
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        let (w, h) = (
+            self.capture.size.width as u32,
+            self.capture.size.height as u32,
+        );
+        let ratio = (1920.0 / f64::from(w)).min(1080.0 / f64::from(h)).min(1.0);
+        let output = (
+            (f64::from(w) * ratio).round().max(1.0) as u32,
+            (f64::from(h) * ratio).round().max(1.0) as u32,
+        );
+        let wait = Wait {
+            deadline: Instant::now() + Duration::from_millis(500),
+            read: Some(read),
+        };
+        let scaled = if (w, h) == output {
+            None
+        } else {
+            Some(self.capture.scale(&source.texture, output)?)
+        };
+        let mut image = RgbaImage::new(output.0, output.1);
+        wait.check()?;
+        self.capture.copy(
+            scaled.as_ref().unwrap_or(&source.texture),
+            output,
+            &mut image,
+            Some(&wait),
+        )?;
+        if !current() || read.retired() {
+            return Err(Error::Retired);
+        }
+        for pixel in image.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+        }
+        Ok(Some(image))
+    }
+}
+
 /// Negotiate the backend before testing its exclusion proof. Only known
 /// missing capabilities can select the reference path. No frames are queued
 /// until after the caller checks the actual HWNDs under the reservation.
@@ -1087,26 +1204,9 @@ mod owned_window_capture_test {
         UI::WindowsAndMessaging::*,
     };
 
-    // Win64 IGraphicsCaptureItemInterop: IUnknown slots 0..2, then
-    // CreateForWindow slot 3 and CreateForMonitor slot 4.
-    #[repr(C)]
-    struct WindowFactory {
-        base: IUnknown_Vtbl,
-        for_window: unsafe extern "system" fn(Raw, HWND, Key, Out) -> i32,
-        for_monitor: usize,
-    }
-
-    // IGraphicsCaptureItem is IInspectable followed by DisplayName, Size,
-    // Closed add/remove. Size is returned through an ABI SizeInt32 pointer.
-    #[repr(C)]
-    struct Item {
-        base: IInspectable_Vtbl,
-        display_name: usize,
-        size: unsafe extern "system" fn(Raw, *mut Size) -> i32,
-    }
     const _: () = {
         assert!(size_of::<usize>() == 8);
-        assert!(std::mem::offset_of!(WindowFactory, for_window) == 3 * 8);
+        assert!(std::mem::offset_of!(ItemFactory, for_window) == 3 * 8);
         assert!(std::mem::offset_of!(Item, size) == 7 * 8);
         assert!(size_of::<Size>() == 8);
     };
@@ -1267,36 +1367,10 @@ mod owned_window_capture_test {
         }
     }
 
-    fn item_for_owned_window(rt: &WinRt, fixture: &Fixture) -> (Com<IInspectable_Vtbl>, Size) {
+    fn item_for_owned_window(rt: &WinRt, fixture: &Fixture) -> (Com<Item>, Size) {
         fixture.check_owned();
-        let factory = rt
-            .factory::<WindowFactory>(
-                "Windows.Graphics.Capture.GraphicsCaptureItem",
-                GUID::from_u128(0x3628e81b_3cac_4c60_b7f4_23ce0e0c3356),
-            )
-            .unwrap();
-        static CAPTURE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-        retain_capture_module(&CAPTURE, factory.v().for_window as *const u16).unwrap();
-        let iid = GUID::from_u128(0x79c3f95b_31f7_4ec2_a464_632ef5d30760);
-        let item = Com::<IInspectable_Vtbl>::new("CreateForWindow", |out| unsafe {
-            (factory.v().for_window)(factory.0, fixture.hwnd, &iid, out)
-        })
-        .unwrap();
+        let (item, size) = window_item(rt, fixture.hwnd).unwrap();
         fixture.check_owned();
-        // The returned owned reference has the requested IGraphicsCaptureItem
-        // vtable. It and the WinRT apartment remain alive while the slot is read
-        // and while Wgc::open creates the pool/session; no borrowed COM pointer
-        // escapes this scope. The session owns its own reference to the item.
-        let vtable = unsafe { &**item.0.cast::<*const Item>() };
-        let mut size = Size {
-            width: 0,
-            height: 0,
-        };
-        check(
-            unsafe { (vtable.size)(item.0, &mut size) },
-            "GraphicsCaptureItem.Size",
-        )
-        .unwrap();
         assert!(size.width > 0 && size.height > 0 && size.width <= 4096 && size.height <= 4096);
         (item, size)
     }
@@ -1373,6 +1447,101 @@ mod owned_window_capture_test {
         gpu.flush();
         drop(gpu);
         drop(fixture);
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop, DWM and hardware WGC; run alone"]
+    fn persistent_wgc_reads_twenty_owned_paints_and_retires() {
+        use std::sync::{Arc, mpsc};
+        use tokio_util::sync::CancellationToken;
+
+        const PULSES: u32 = 20;
+        // Each request uses a unique marker, so a repeated frame cannot pass.
+        let marker = |pulse| RED - pulse;
+        let (ready, window) = mpsc::channel();
+        let (paint, requests) = mpsc::channel();
+        let painted = Arc::new(AtomicU32::new(0));
+        let done = painted.clone();
+        let painter = thread::spawn(move || {
+            let _dpi = super::super::PhysicalPixels::enter().unwrap();
+            let fixture = Fixture::new();
+            let bounds = super::super::focus::visible_frame_bounds(&format!("{:p}", fixture.hwnd))
+                .expect("physical DWM frame bounds");
+            ready.send((fixture.hwnd as usize, bounds)).unwrap();
+            let mut next = None;
+            loop {
+                fixture.pump();
+                match requests.try_recv() {
+                    Ok(pulse) => next = Some((pulse, Instant::now() + Duration::from_millis(25))),
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+                if let Some((pulse, due)) = next
+                    && Instant::now() >= due
+                {
+                    fixture.check_owned();
+                    COLOR.store(marker(pulse), Ordering::SeqCst);
+                    unsafe {
+                        InvalidateRect(fixture.hwnd, null(), 0);
+                    }
+                    fixture.pump();
+                    done.store(pulse, Ordering::SeqCst);
+                    next = None;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let (handle, bounds) = window.recv_timeout(Duration::from_secs(4)).unwrap();
+        let mut capture = WindowStream::open(handle as HWND, bounds).unwrap();
+        let captures = capture::Captures::default();
+        let token = CancellationToken::new();
+        let read = captures.begin_with_cancel(Some(token.clone()));
+        let mut elapsed = Vec::new();
+        for pulse in 1..=PULSES {
+            let start = Instant::now();
+            paint.send(pulse).unwrap();
+            loop {
+                assert!(
+                    start.elapsed() < Duration::from_secs(3),
+                    "missed owned paint {pulse}"
+                );
+                let Some(frame) = capture.sample(&read, || true).unwrap() else {
+                    continue;
+                };
+                let expected = [marker(pulse) as u8, 0, 0, 255];
+                let center = frame.get_pixel(frame.width() / 2, frame.height() / 2);
+                if center.0 == expected && painted.load(Ordering::SeqCst) == pulse {
+                    elapsed.push(start.elapsed().as_secs_f64() * 1_000.0);
+                    break;
+                }
+            }
+        }
+        let start = Instant::now();
+        assert!(matches!(
+            capture.sample(&read, || false),
+            Err(Error::Retired)
+        ));
+        let pin_retired_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        token.cancel();
+        assert!(matches!(
+            capture.sample(&read, || true),
+            Err(Error::Retired)
+        ));
+        assert!(!captures.idle());
+        drop(capture);
+        drop(read);
+        assert!(captures.idle());
+        drop(paint);
+        painter.join().unwrap();
+        elapsed.sort_by(f64::total_cmp);
+        println!(
+            "owned_paint_to_frame_ms count={} p50={:.2} p95={:.2} max={:.2} pin_refusal_ms={:.3}",
+            elapsed.len(),
+            elapsed[9],
+            elapsed[18],
+            elapsed[19],
+            pin_retired_ms
+        );
     }
 }
 

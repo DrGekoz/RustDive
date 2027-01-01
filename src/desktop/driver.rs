@@ -251,6 +251,11 @@ pub(super) fn blocking_preflight(
 pub(super) trait Driver: Clone + Send + Sync + 'static {
     fn core(&self) -> &DesktopCore;
     const NATIVE_SEMANTICS: bool = false;
+    fn foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        Err(DesktopError::Unavailable(
+            "Native foreground window capture unavailable".into(),
+        ))
+    }
     /// Opt in only when exact physical strokes can be released after a layout change.
     fn supports_bounded_hold(&self) -> bool {
         false
@@ -271,6 +276,17 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
             output.1,
             image::imageops::FilterType::Triangle,
         ))
+    }
+    fn capture_scaled_cancellable(
+        &self,
+        bounds: Rect,
+        output: (u32, u32),
+        cancel: Option<&CancellationToken>,
+    ) -> Result<RgbaImage, DesktopError> {
+        check_capture_cancel(cancel)?;
+        let frame = self.capture_scaled(bounds, output)?;
+        check_capture_cancel(cancel)?;
+        Ok(frame)
     }
     #[cfg(target_os = "macos")]
     fn set_stream_idle_timeout(&self, _idle: Duration) {}
@@ -609,11 +625,11 @@ impl DesktopCore {
         })
     }
 
-    fn probe_origin(&self) -> Instant {
+    pub(super) fn probe_origin(&self) -> Instant {
         *self.probe_origin.get_or_init(Instant::now)
     }
 
-    fn admit_capture(
+    pub(super) fn admit_capture(
         &self,
         binding: crate::surface::SurfaceBindingRef,
         window: Option<&WindowIdentity>,
@@ -818,6 +834,23 @@ struct Capture {
 }
 
 async fn capture<D: Driver>(driver: &D, request: CaptureRequest) -> Result<Capture, DesktopError> {
+    capture_cancellable(driver, request, None).await
+}
+
+fn check_capture_cancel(cancel: Option<&CancellationToken>) -> Result<(), DesktopError> {
+    if cancel.is_some_and(CancellationToken::is_cancelled) {
+        Err(DesktopError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+async fn capture_cancellable<D: Driver>(
+    driver: &D,
+    request: CaptureRequest,
+    cancel: Option<CancellationToken>,
+) -> Result<Capture, DesktopError> {
+    check_capture_cancel(cancel.as_ref())?;
     // Direct and passive captures do not necessarily pass through LocalHost.
     let probe = async || {
         let entry = TextEntryEvidence::probe(driver, driver.core().probe_origin()).await;
@@ -837,16 +870,24 @@ async fn capture<D: Driver>(driver: &D, request: CaptureRequest) -> Result<Captu
     } else {
         None
     };
+    check_capture_cancel(cancel.as_ref())?;
     // Count queued work too. Dropping a JoinHandle cannot stop a running capture.
     let worker = CaptureWorker(driver.core().capture_workers.clone());
     worker.0.send_modify(|workers| *workers += 1);
     let capture_driver = driver.clone();
+    let worker_cancel = cancel.clone();
     let capture = tokio::task::spawn_blocking(move || {
         let _worker = worker;
-        capture_frame(&capture_driver, request, entry.as_ref())
+        capture_frame(
+            &capture_driver,
+            request,
+            entry.as_ref(),
+            worker_cancel.as_ref(),
+        )
     })
     .await
     .map_err(|e| DesktopError::Backend(e.to_string()))??;
+    check_capture_cancel(cancel.as_ref())?;
     if D::NATIVE_SEMANTICS {
         let entry = probe().await?;
         driver.core().admit_capture(
@@ -855,6 +896,7 @@ async fn capture<D: Driver>(driver: &D, request: CaptureRequest) -> Result<Captu
             entry.as_ref(),
         )?;
     }
+    check_capture_cancel(cancel.as_ref())?;
     Ok(capture)
 }
 
@@ -862,7 +904,9 @@ fn capture_frame(
     driver: &impl Driver,
     request: CaptureRequest,
     entry: Option<&EntryEvidence>,
+    cancel: Option<&CancellationToken>,
 ) -> Result<Capture, DesktopError> {
+    check_capture_cancel(cancel)?;
     let monitors = driver.monitors()?;
     let mapper = CoordinateMapper::new(monitors.clone())?;
     let core = driver.core();
@@ -951,7 +995,7 @@ fn capture_frame(
     if core.privacy().revision != privacy.revision {
         return Err(DesktopError::Cancelled);
     }
-    let frame = driver.capture_scaled(bounds, output)?;
+    let frame = driver.capture_scaled_cancellable(bounds, output, cancel)?;
     let after = driver.active_window(apps)?;
     coverage(&after)?;
     let (active_window, identity, geometry) = foreground(after);
@@ -1551,6 +1595,10 @@ impl VisibilityOutcome {
 }
 
 impl<D: Driver> DesktopBackend for D {
+    fn open_foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        self.foreground_window_feed()
+    }
+
     fn visibility_revision(&self) -> u64 {
         self.core().visibility.lock().unwrap().current.revision
     }
@@ -1829,6 +1877,21 @@ impl<D: Driver> DesktopBackend for D {
     ) -> BoxFuture<'_, Result<Observation, DesktopError>> {
         Box::pin(async move {
             let sample = capture(self, request).await?;
+            if self.visibility_revision() != sample.privacy.revision {
+                return Err(DesktopError::Cancelled);
+            }
+            Ok(sample.observation)
+        })
+    }
+
+    fn observe_passive_cancellable(
+        &self,
+        request: CaptureRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<Observation, DesktopError>> {
+        Box::pin(async move {
+            let sample = capture_cancellable(self, request, Some(cancel.clone())).await?;
+            check_capture_cancel(Some(&cancel))?;
             if self.visibility_revision() != sample.privacy.revision {
                 return Err(DesktopError::Cancelled);
             }
@@ -2653,6 +2716,35 @@ mod tests {
         driver.native_pending.store(false, Ordering::Release);
         tokio::time::advance(Duration::from_millis(20)).await;
         assert_eq!(ready().await, Some(true));
+    }
+
+    #[tokio::test]
+    async fn cancelled_speculation_never_reaches_the_desktop_driver() {
+        let driver = RecordedDriver::default();
+        let token = CancellationToken::new();
+        token.cancel();
+        let result = driver
+            .observe_passive_cancellable(CaptureRequest::default(), token)
+            .await;
+        assert!(matches!(result, Err(DesktopError::Cancelled)));
+        assert_eq!(driver.monitor_queries.load(Ordering::Relaxed), 0);
+        assert_eq!(driver.retirements.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn capture_cancelled_while_sampling_never_returns_a_frame() {
+        let token = CancellationToken::new();
+        let cancel_inside_driver = token.clone();
+        let driver = RecordedDriver {
+            during_capture: Some(Arc::new(move |_| cancel_inside_driver.cancel())),
+            ..Default::default()
+        };
+        let result = driver
+            .observe_passive_cancellable(CaptureRequest::default(), token)
+            .await;
+        assert!(matches!(result, Err(DesktopError::Cancelled)));
+        assert!(driver.capture_start.get().is_some());
+        assert_eq!(driver.retirements.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

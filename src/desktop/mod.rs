@@ -322,7 +322,23 @@ impl VisibleWindow<'_> {
 
 pub type CaptureBoundsResult = Result<(Option<String>, Rect), DesktopError>;
 
+/// One pinned, read-only window feed for the consent-gated local frame tap.
+/// No frames, including repeats, may be returned once the pin is invalid.
+pub trait ForegroundWindowFeed: Send + Sync {
+    fn bounds(&self) -> Rect;
+    fn current(&self) -> bool;
+    /// Requires a trusted clear-entry sample for this exact window.
+    fn clear_entry(&self) -> BoxFuture<'_, Result<(), DesktopError>>;
+    fn next_frame(&mut self) -> BoxFuture<'_, Result<Option<RgbaImage>, DesktopError>>;
+}
+
 pub trait DesktopBackend: Send + Sync {
+    fn open_foreground_window_feed(&self) -> Result<Box<dyn ForegroundWindowFeed>, DesktopError> {
+        Err(DesktopError::Unavailable(
+            "Native foreground window capture unavailable".into(),
+        ))
+    }
+
     /// Bound independently of PrivacyConfig so the preset never opts a
     /// compositor into a user-defined exclusion or allowlist.
     fn configure_boundaries(&self, _settings: &crate::config::BoundariesConfig) {}
@@ -471,6 +487,20 @@ pub trait DesktopBackend: Send + Sync {
         request: CaptureRequest,
     ) -> BoxFuture<'_, Result<Observation, DesktopError>> {
         self.observe(request)
+    }
+
+    /// Speculation must not publish observations or start a read after cancellation.
+    /// Backends that cannot guarantee this must not substitute ordinary observe.
+    fn observe_passive_cancellable(
+        &self,
+        _request: CaptureRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<Observation, DesktopError>> {
+        Box::pin(std::future::ready(Err(if cancel.is_cancelled() {
+            DesktopError::Cancelled
+        } else {
+            DesktopError::Unavailable("Cancellable passive capture unsupported".into())
+        })))
     }
 
     /// Wait for all native captures, including those whose callers stopped waiting.

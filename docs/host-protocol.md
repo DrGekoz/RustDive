@@ -163,6 +163,8 @@ An external surface binds exclusively via a lock file (`ExternalSurface::attach`
 
 Default-off (`[frame_tap] enabled = false`) local frame sharing emits clean excluded frames only when the HUD is visible and capture exclusion is verified. It revokes immediately and discards queued/repeat-base frames on protected entry, confirmation review, pause, takeover, or stop.
 
+With `[frame_tap] foreground_window = true` on Windows native, an authenticated subscriber binds to the current allowlisted application window at connection. One WGC session serves that subscription. `bounds` is the physical DWM window frame; the RGB3 raster is aspect-fit to at most 1920 by 1080. Only fresh frames are published, so a static window can be silent. A disconnected subscriber releases the capture even during that silence. The pin is checked during capture and delivery. Refusal ends the subscription and never switches to a different window or to monitor capture. This mode uses the same acknowledgements, budgets and control revocation as the ordinary Frame Tap; it is separate from model observation and recording.
+
 ## 8. `CompanionSignal`, `PointerHint`, and IPC v2 error reporting
 
 `CompanionSignal` (`snake_case`, `deny_unknown_fields`): `request_status`, `pause`, `stop`, `submit_prompt { text }`, `voice_gate_hint { open }`, and `pointer_hint(PointerHint)`.

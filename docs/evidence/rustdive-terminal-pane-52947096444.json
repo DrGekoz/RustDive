@@ -1,0 +1,43 @@
+{
+  "kind": "windows-terminal-read-only-preflight",
+  "release_corpus_credit": 0,
+  "input_sent": false,
+  "bound_hwnd_seen": true,
+  "scoped_visible_text_proven": false,
+  "foreground_read_gate_passed": false,
+  "owned_terminal_stopped": true,
+  "windows_build": 20348,
+  "head": "a2654dee170ae83f012eb0afb9c98c1f2a847f25",
+  "uia_witness_sha256": "8b148ab19afd2d7a79ddd632ccd3df3d5ae9c23ec1db2cdbccf063e1466591b9",
+  "terminal_exited_before_binding": null,
+  "source_started": true,
+  "console_source_verified": true,
+  "owned_foreground_before": true,
+  "uia_witness_exit": 0,
+  "uia_stages": [
+    "witness-started",
+    "native-uia-started",
+    "root-bound",
+    "focused-element-read",
+    "focused-descendant-bound",
+    "bounded-owned-tree",
+    "text-pattern-bound",
+    "visible-ranges-read",
+    "first-range-bound",
+    "next-range-bound",
+    "bounded-text-read",
+    "witness-finished"
+  ],
+  "observed": {
+    "owner_matches": true,
+    "matches": 0,
+    "focused_matches": 0,
+    "runtime_id_present": true,
+    "exact_text_matches": false,
+    "exact_pane_input_surface": false,
+    "complete": true
+  },
+  "owned_foreground_after": true,
+  "bound_after_observe": true,
+  "reason": "visible diagnostic and negative control were not both witnessed"
+}
