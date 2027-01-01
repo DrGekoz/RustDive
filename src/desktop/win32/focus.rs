@@ -144,11 +144,22 @@ fn focus_app(hwnd: HWND) -> Option<String> {
     let pid = process_id(hwnd)?;
     let process = open_process(pid)?;
     let image = process_image(&process)?;
-    // Only enumeration needs the qualified identity, keeping PE inspection
-    // off the capture/input hot path and retaining the normal basename there.
+    // Explicit focus and GX shortcut selection use this qualified identity.
+    // Observation and the native input guard keep their normal basename.
     let app = super::launcher::opera_gx_window_identity(Path::new(&image))
         .or_else(|| executable_basename(&image))?;
     (process_id(hwnd) == Some(pid)).then_some(app)
+}
+
+pub(super) fn is_foreground_opera_gx(id: &str) -> bool {
+    let Some(hwnd) = parse_hwnd_id(id).map(|id| id as HWND) else {
+        return false;
+    };
+    (unsafe { GetForegroundWindow() } == hwnd)
+        && visible(hwnd)
+        // Only focus_app's version-verified GX branch returns a full path.
+        && focus_app(hwnd).is_some_and(|app| win32_plan::opera_gx_install_identity(&app).is_some())
+        && (unsafe { GetForegroundWindow() } == hwnd)
 }
 
 #[link(name = "kernel32")]

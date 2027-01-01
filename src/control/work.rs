@@ -1188,6 +1188,27 @@ impl Work {
                 }
             }
             Update::Ready(Action::Key { chord }) => {
+                // GX's recent-tab popup is not adjacent navigation. Bind the
+                // remap to a fresh, exact Win32 GX owner; never alter explicit
+                // Key actions, other browsers, or the native dispatch guard.
+                #[cfg(windows)]
+                let chord = if instant
+                    && let Some(key) = instant::opera_gx_adjacent_tab_key(&chord)
+                    && let Some(window) = before.active_window.as_ref()
+                    && window
+                        .app
+                        .as_deref()
+                        .is_some_and(|app| app.eq_ignore_ascii_case("opera.exe"))
+                    && self
+                        .wait(crate::desktop::win32::is_foreground_opera_gx(
+                            window.id.clone(),
+                        ))
+                        .await?
+                {
+                    vec!["Ctrl".into(), key.into()]
+                } else {
+                    chord
+                };
                 (self.apply(&before, Primitive::Key { chord }).await?, None)
             }
             Update::Ready(Action::Text(text)) => {
