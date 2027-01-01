@@ -12,7 +12,7 @@ name: RustDive desktop host preflight
         description: Host-only preflight or one untimed native browser case
         type: choice
         default: preflight
-        options: [preflight, back, tabs, form]
+        options: [preflight, back, tabs, form, zoom, draft]
 
 permissions:
   contents: read
@@ -65,9 +65,14 @@ jobs:
         if: inputs.scenario != 'preflight'
         shell: pwsh
         run: |
-          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py' }
+          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py' }
           if (!$cases.ContainsKey($env:SCENARIO_PILOT) -or $env:BROWSER_PILOT -notin @('edge','opera-gx')) { throw 'unsupported browser pilot' }
-          $extra = if ($env:SCENARIO_PILOT -eq 'tabs') { @('--runner', 'windows-2022') } else { @() }
+          $extra = switch ($env:SCENARIO_PILOT) {
+            'tabs' { @('--runner', 'windows-2022') }
+            'zoom' { @('--scenario', 'zoom') }
+            'draft' { @('--draft-pilot') }
+            default { @() }
+          }
           $script = Join-Path 'tools' $cases[$env:SCENARIO_PILOT]
           python -I -B $script --browser $env:BROWSER_PILOT --witness-only --scratch $env:RUNNER_TEMP @extra
       - name: Build RustDive from this checkout
@@ -84,8 +89,13 @@ jobs:
         if: inputs.scenario != 'preflight'
         shell: pwsh
         run: |
-          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py' }
-          $extra = if ($env:SCENARIO_PILOT -eq 'tabs') { @('--runner', 'windows-2022') } else { @() }
+          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py' }
+          $extra = switch ($env:SCENARIO_PILOT) {
+            'tabs' { @('--runner', 'windows-2022') }
+            'zoom' { @('--scenario', 'zoom') }
+            'draft' { @('--draft-pilot') }
+            default { @() }
+          }
           $script = Join-Path 'tools' $cases[$env:SCENARIO_PILOT]
           $exe = Join-Path $pwd 'target/debug/deskdive.exe'
           python -I -B $script --browser $env:BROWSER_PILOT --scratch $env:RUNNER_TEMP --exe $exe @extra
