@@ -354,6 +354,11 @@ def run(args, execution, observations, root, children):
         failure = error
         raise
     finally:
+        if args.browser == 'opera-gx':
+            PILOT_BROWSER['request_owned_close'](proc, execution.get('owned_hwnd'))
+            if proc.poll() == 0:
+                PILOT_BROWSER['ensure_no_existing_processes'](system, env, args.browser, 'browser_child_did_not_close')
+                cleanup_ok = True
         # taskkill /T targets only this still-live owned root and its descendants.
         if proc.poll() is None:
             kill = subprocess.run([str(system / 'taskkill.exe'), '/PID', str(proc.pid), '/T', '/F'],
@@ -364,7 +369,11 @@ def run(args, execution, observations, root, children):
                 cleanup_ok = True
         execution['owned_tree_cleanup_confirmed'] = cleanup_ok
         if cleanup_ok:
-            PILOT_BROWSER['remove_owned_work'](root)
+            try:
+                PILOT_BROWSER['remove_owned_work'](root, execution.setdefault('cleanup', {}))
+            except Refusal:
+                if failure is None:
+                    raise
         elif failure is None:
             raise Refusal('owned_process_tree_cleanup_unconfirmed_profile_retained')
 

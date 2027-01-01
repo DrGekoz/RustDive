@@ -211,7 +211,26 @@ def owned_profile_ready(proc, executable, profile, browser, read_image=process_i
     return True
 
 
-def remove_owned_work(root):
+def request_owned_close(proc, hwnd):
+    """Give the exact owned top-level window a chance to flush its profile."""
+    if not hwnd or proc.poll() is not None:
+        return
+    user = C.WinDLL('user32', use_last_error=True)
+    user.GetWindowThreadProcessId.argtypes = (W.HWND, C.POINTER(W.DWORD))
+    user.GetWindowThreadProcessId.restype = W.DWORD
+    user.PostMessageW.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+    user.PostMessageW.restype = W.BOOL
+    pid = W.DWORD()
+    if not user.GetWindowThreadProcessId(hwnd, C.byref(pid)) or pid.value != proc.pid or proc.poll() is not None:
+        return
+    if user.PostMessageW(hwnd, 0x0010, 0, 0):  # WM_CLOSE, not keyboard or foreground activation
+        try:
+            proc.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def remove_owned_work(root, diagnostic=None):
     """Remove only the pilot-created work tree after the owned process exits."""
     work = root / 'work'
     require(root.is_absolute() and root.resolve(strict=True) == root and
@@ -223,6 +242,10 @@ def remove_owned_work(root):
             raise error[1]
         info = path.lstat()
         attrs = getattr(info, 'st_file_attributes', 0)
+        if diagnostic is not None:
+            diagnostic.update(os_error=getattr(error[1], 'winerror', None), operation=operation.__name__,
+                              attributes=attrs, depth=len(path.relative_to(work).parts),
+                              name=path.name if re.fullmatch(r'[A-Za-z_ ]{1,36}', path.name) else None)
         if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or
                 attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT or not attrs & stat.FILE_ATTRIBUTE_READONLY):
             raise error[1]

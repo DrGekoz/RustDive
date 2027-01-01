@@ -447,6 +447,11 @@ def run_tabs(args, work, env, system, executable, token, initial, pages, executi
         raise
     finally:
         cleaned = False
+        if args.browser == 'opera-gx':
+            PILOT_BROWSER['request_owned_close'](proc, binding.hwnd)
+            if proc.poll() == 0:
+                PILOT_BROWSER['ensure_no_existing_processes'](system, env, args.browser, 'browser_child_did_not_close')
+                cleaned = True
         if proc.poll() is None:
             if args.tab_inventory and 'final_tab_inventory' not in execution:
                 execution['final_tab_inventory'] = inventory()
@@ -458,7 +463,11 @@ def run_tabs(args, work, env, system, executable, token, initial, pages, executi
                 cleaned = True
         execution['owned_tree_cleanup_confirmed'] = cleaned
         if cleaned:
-            PILOT_BROWSER['remove_owned_work'](root)
+            try:
+                PILOT_BROWSER['remove_owned_work'](work.parent, execution.setdefault('cleanup', {}))
+            except Refusal:
+                if failure is None:
+                    raise
         elif failure is None:
             raise Refusal('owned_tree_cleanup_unconfirmed')
 

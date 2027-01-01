@@ -132,7 +132,7 @@ def decode_title(title, token):
     value, focused, selected, visible, submit, reset, csp, resource, suffix = match.groups()
     # Only the browser's title suffix may follow the witness. Do not accept a
     # nonce embedded in another title or an extra witness token in the suffix.
-    if suffix and (not suffix.startswith(' - ') or token in suffix or not all(c.isprintable() or c == '\u200b' for c in suffix)):
+    if suffix and SHARED['caption_suffix'](title, title[:-len(suffix)], token) is None:
         return None
     return (suffix, {'value': {'D': 'default', 'E': 'edited', 'O': 'unexpected'}[value],
                      'focus': {'I': 'field', 'B': 'reset', 'X': 'other'}[focused],
@@ -276,6 +276,11 @@ def run(args, root, execution, observations, servers):
         raise
     finally:
         cleaned = False
+        if args.browser == 'opera-gx':
+            PILOT_BROWSER['request_owned_close'](proc, binding.hwnd)
+            if proc.poll() == 0:
+                PILOT_BROWSER['ensure_no_existing_processes'](system, env, args.browser, 'browser_child_did_not_close')
+                cleaned = True
         if proc.poll() is None:
             result = subprocess.run([str(system / 'taskkill.exe'), '/PID', str(proc.pid), '/T', '/F'], env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -285,7 +290,11 @@ def run(args, root, execution, observations, servers):
                 cleaned = True
         execution['owned_tree_cleanup_confirmed'] = cleaned
         if cleaned:
-            PILOT_BROWSER['remove_owned_work'](root)
+            try:
+                PILOT_BROWSER['remove_owned_work'](root, execution.setdefault('cleanup', {}))
+            except Refusal:
+                if error is None:
+                    raise
         elif error is None:
             raise Refusal('owned_tree_cleanup_unconfirmed')
 

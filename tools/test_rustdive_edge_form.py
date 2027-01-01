@@ -33,6 +33,15 @@ class EdgeFormHostTests(unittest.TestCase):
 
 
 class GxFormFixtureTests(unittest.TestCase):
+    def test_title_requires_a_nonce_anchored_form_receipt(self):
+        token = 'RD089-' + 'b' * 24
+        exact = token + '-DI01-S0R0C0N0'
+        parse = PILOT['decode_title']
+        for suffix in ('', ' - Microsoft Edge', ' — \u200eOpera GX'):
+            self.assertEqual(parse(exact + suffix, token)[0], suffix)
+        self.assertIsNone(parse('wrong ' + exact, token))
+        self.assertIsNone(parse(exact + ' -- ' + token, token))
+
     def test_loopback_serves_only_the_nonce_page_with_no_script_network_channel(self):
         token = 'RD089-' + 'a' * 24
         with PILOT['LoopbackForm'](token) as fixture:
