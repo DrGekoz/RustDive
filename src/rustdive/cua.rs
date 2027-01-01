@@ -1,7 +1,7 @@
-//! RustDive's Windows CUA jev-use fallback. Driver sees and acts; the local
-//! OpenJev peer scores only the host-owned candidates. Nothing sent to the
-//! chooser can authorize an action or create its arguments.
-use std::{collections::BTreeMap, path::Path, process::Stdio, time::Duration};
+//! RustDive's Windows CUA jev-use fallback. The driver sees and acts; Jev only
+//! scores host-owned choices. A chooser cannot authorize an action or create
+//! its arguments.
+use std::{collections::BTreeMap, ffi::OsStr, path::Path, process::Stdio, time::Duration};
 
 use serde_json::{Value, json};
 use tokio::{
@@ -9,6 +9,8 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 use url::{Host, Url};
+
+mod typesafe;
 
 const TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_DRIVER_LINE: u64 = 2 * 1024 * 1024;
@@ -25,6 +27,12 @@ pub enum CuaError {
     Driver,
     #[error("Local Jev endpoint did not return a valid reply")]
     Decision,
+    #[error("TypeSafe Jev requires a valid TYPESAFE_API_KEY")]
+    TypeSafeAuth,
+    #[error("TypeSafe Jev returned HTTP {0}")]
+    TypeSafeHttp(u16),
+    #[error("TypeSafe Jev did not return a valid reply")]
+    TypeSafeDecision,
     #[error("CUA fallback target changed before input")]
     Stale,
 }
@@ -477,7 +485,7 @@ fn selected<'a>(reply: &Value, obs: &'a Observation, goal: &str) -> Option<&'a C
         .chain(["reobserve", "abstain"])
     {
         let p = probs.get(id)?.as_f64()?;
-        if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+        if !unit_probability(p) {
             return None;
         }
         mass += p;
@@ -486,22 +494,37 @@ fn selected<'a>(reply: &Value, obs: &'a Observation, goal: &str) -> Option<&'a C
         }
     }
     let p = probs[selected].as_f64()?;
-    ((mass - 1.0).abs() <= 0.03 && p >= 0.70 && p - second >= 0.15).then_some(choice)
+    clear_choice(p, second, mass).then_some(choice)
 }
 
-async fn ask(endpoint: Url, request: Value) -> Result<Value, CuaError> {
-    let client = reqwest::Client::builder()
+fn unit_probability(p: f64) -> bool {
+    p.is_finite() && (0.0..=1.0).contains(&p)
+}
+
+fn clear_choice(p: f64, second: f64, mass: f64) -> bool {
+    (mass - 1.0).abs() <= 0.03 && p >= 0.70 && p - second >= 0.15
+}
+
+fn decision_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
         .no_proxy()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| CuaError::Decision)?;
-    let mut res = client
+}
+
+fn loopback_request(
+    client: &reqwest::Client,
+    endpoint: Url,
+    model: &str,
+    goal: &str,
+    obs: &Observation,
+) -> reqwest::RequestBuilder {
+    client
         .post(endpoint)
-        .json(&request)
-        .send()
-        .await
-        .map_err(|_| CuaError::Decision)?;
+        .json(&decision_request(model, goal, obs))
+}
+
+async fn decision_body(mut res: reqwest::Response) -> Result<Vec<u8>, CuaError> {
     if !res.status().is_success()
         || res
             .content_length()
@@ -516,7 +539,73 @@ async fn ask(endpoint: Url, request: Value) -> Result<Value, CuaError> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| CuaError::Decision)
+    Ok(bytes)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Provider {
+    Loopback,
+    TypeSafe,
+}
+
+impl Provider {
+    fn parse(value: Option<&OsStr>) -> Result<Self, CuaError> {
+        match value {
+            None => Ok(Self::Loopback),
+            Some(value) if value == OsStr::new("loopback") => Ok(Self::Loopback),
+            Some(value) if value == OsStr::new("typesafe") => Ok(Self::TypeSafe),
+            _ => Err(CuaError::Config),
+        }
+    }
+}
+
+enum Chooser<'a> {
+    Loopback { endpoint: Url, model: &'a str },
+    TypeSafe(typesafe::TypeSafe),
+}
+
+impl<'a> Chooser<'a> {
+    fn loopback(endpoint: &str, model: &'a str) -> Result<Self, CuaError> {
+        if model.is_empty() || model.len() > 128 || model.chars().any(char::is_control) {
+            return Err(CuaError::Config);
+        }
+        Ok(Self::Loopback {
+            endpoint: systemone_endpoint(endpoint)?,
+            model,
+        })
+    }
+
+    async fn choose<'obs>(
+        self,
+        obs: &'obs Observation,
+        query: &str,
+    ) -> Result<Option<&'obs Candidate>, CuaError> {
+        let Some(exact) = exact_candidate(obs, query) else {
+            return Ok(None);
+        };
+        match self {
+            Self::Loopback { endpoint, model } => {
+                let client = decision_client().build().map_err(|_| CuaError::Decision)?;
+                let res = loopback_request(&client, endpoint, model, query, obs)
+                    .send()
+                    .await
+                    .map_err(|_| CuaError::Decision)?;
+                let reply = serde_json::from_slice(&decision_body(res).await?)
+                    .map_err(|_| CuaError::Decision)?;
+                Ok(selected(&reply, obs, query))
+            }
+            Self::TypeSafe(hosted) => Ok(hosted
+                .choose(&exact.label, exact.role)
+                .await?
+                .then_some(exact)),
+        }
+    }
+}
+
+fn exact_candidate<'a>(obs: &'a Observation, query: &str) -> Option<&'a Candidate> {
+    let mut matches = obs.candidates.values().filter(|c| c.label == query);
+    let exact = matches.next()?;
+    matches.next().is_none().then_some(exact)
 }
 
 pub struct PreparedClick {
@@ -532,19 +621,31 @@ pub async fn prepare_click(
     window: u64,
     query: &str,
 ) -> Result<Option<PreparedClick>, CuaError> {
-    let (Some(driver), Ok(endpoint)) = (
-        std::env::var_os("RUSTDIVE_CUA_DRIVER"),
-        std::env::var("RUSTDIVE_JEV_ENDPOINT"),
-    ) else {
+    let provider = Provider::parse(std::env::var_os("RUSTDIVE_JEV_PROVIDER").as_deref())?;
+    let Some(driver) = std::env::var_os("RUSTDIVE_CUA_DRIVER") else {
         return Ok(None);
     };
     let Some(query) = query_label(query) else {
         return Ok(None);
     };
-    let model = std::env::var("RUSTDIVE_JEV_MODEL").unwrap_or_else(|_| "kev".into());
-    prepare_click_at(Path::new(&driver), &endpoint, &model, pid, window, &query).await
+    let driver = Path::new(&driver);
+    match provider {
+        Provider::Loopback => {
+            let Ok(endpoint) = std::env::var("RUSTDIVE_JEV_ENDPOINT") else {
+                return Ok(None);
+            };
+            let model = std::env::var("RUSTDIVE_JEV_MODEL").unwrap_or_else(|_| "kev".into());
+            let chooser = Chooser::loopback(&endpoint, &model)?;
+            prepare_click_with(driver, chooser, pid, window, &query).await
+        }
+        Provider::TypeSafe => {
+            let chooser = Chooser::TypeSafe(typesafe::TypeSafe::from_env()?);
+            prepare_click_with(driver, chooser, pid, window, &query).await
+        }
+    }
 }
 
+#[cfg(test)]
 async fn prepare_click_at(
     driver: &Path,
     endpoint: &str,
@@ -553,23 +654,20 @@ async fn prepare_click_at(
     window: u64,
     query: &str,
 ) -> Result<Option<PreparedClick>, CuaError> {
-    if model.is_empty() || model.len() > 128 || model.chars().any(char::is_control) {
-        return Err(CuaError::Config);
-    }
-    let endpoint = systemone_endpoint(endpoint)?;
+    let chooser = Chooser::loopback(endpoint, model)?;
+    prepare_click_with(driver, chooser, pid, window, query).await
+}
+
+async fn prepare_click_with(
+    driver: &Path,
+    chooser: Chooser<'_>,
+    pid: u32,
+    window: u64,
+    query: &str,
+) -> Result<Option<PreparedClick>, CuaError> {
     let mut mcp = Mcp::start(driver).await?;
     let initial = mcp.observe(pid, window).await?;
-    if initial
-        .candidates
-        .values()
-        .filter(|c| c.label == query)
-        .count()
-        != 1
-    {
-        return Ok(None);
-    }
-    let response = ask(endpoint, decision_request(model, query, &initial)).await?;
-    let Some(candidate) = selected(&response, &initial, query).cloned() else {
+    let Some(candidate) = chooser.choose(&initial, query).await?.cloned() else {
         return Ok(None);
     };
     Ok(Some(PreparedClick {
@@ -676,6 +774,7 @@ mod tests {
             Some(&Some(std::ffi::OsStr::new("1")))
         );
         assert!(!environment.contains_key(std::ffi::OsStr::new("OPENAI_API_KEY")));
+        assert!(!environment.contains_key(std::ffi::OsStr::new("TYPESAFE_API_KEY")));
         assert!(!environment.contains_key(std::ffi::OsStr::new("HTTPS_PROXY")));
     }
 
@@ -691,6 +790,63 @@ mod tests {
         json!({"answers":{"candidate":{"type":"choice","choice":id,"probabilities":{
             "ax:button:zoom-in":0.88,"ax:button:zoom-out":0.04,"reobserve":0.04,"abstain":0.04}}}})
     }
+
+    #[test]
+    fn hosted_provider_requires_exact_opt_in() {
+        assert_eq!(Provider::parse(None).unwrap(), Provider::Loopback);
+        assert_eq!(
+            Provider::parse(Some(OsStr::new("loopback"))).unwrap(),
+            Provider::Loopback
+        );
+        assert_eq!(
+            Provider::parse(Some(OsStr::new("typesafe"))).unwrap(),
+            Provider::TypeSafe
+        );
+        for invalid in ["", "TypeSafe", " typesafe", "hosted"] {
+            assert!(matches!(
+                Provider::parse(Some(OsStr::new(invalid))),
+                Err(CuaError::Config)
+            ));
+        }
+    }
+
+    #[test]
+    fn exact_eligible_control_is_required_before_a_decision_request() {
+        let query = query_label("The Zoom In button").unwrap();
+        let mut fixture = state();
+        let obs = parse_observation(&fixture, 7, 11).unwrap();
+        assert_eq!(exact_candidate(&obs, &query).unwrap().role, "button");
+        assert!(exact_candidate(&obs, "reset zoom").is_none());
+
+        fixture["elements"][1]["label"] = json!("Zoom in");
+        fixture["elements"][1]["role"] = json!("MenuItem");
+        let obs = parse_observation(&fixture, 7, 11).unwrap();
+        assert_eq!(obs.candidates.len(), 2);
+        assert!(exact_candidate(&obs, &query).is_none());
+
+        fixture["elements"][0]["in_web_content"] = json!(true);
+        fixture["elements"][1]["enabled"] = json!(false);
+        let obs = parse_observation(&fixture, 7, 11).unwrap();
+        assert!(obs.candidates.is_empty());
+        assert!(exact_candidate(&obs, &query).is_none());
+    }
+
+    #[tokio::test]
+    async fn built_loopback_request_has_no_authorization() {
+        let obs = parse_observation(&state(), 7, 11).unwrap();
+        let client = decision_client().build().unwrap();
+        let endpoint = systemone_endpoint("http://localhost:8009/v1").unwrap();
+        let request = loopback_request(&client, endpoint, "kev", "zoom in", &obs)
+            .build()
+            .unwrap();
+        assert_eq!(request.url().as_str(), "http://127.0.0.1:8009/v1/systemone");
+        assert!(
+            !request
+                .headers()
+                .contains_key(reqwest::header::AUTHORIZATION)
+        );
+    }
+
     #[test]
     fn bounded_response_cannot_override_exact_task() {
         let obs = parse_observation(&state(), 7, 11).unwrap();
