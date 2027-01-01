@@ -158,6 +158,44 @@ PIXEL_ONLY_OUTCOMES = {
 }
 
 
+def redact_literal_reason(reason):
+    if not isinstance(reason, str):
+        return 'missing'
+    if reason in PIXEL_ONLY_OUTCOMES:
+        return PIXEL_ONLY_OUTCOMES[reason]
+    for prefix, kind in (('Action executed. Capture failed:', 'post_capture_failed'),
+                         ('Action executed. Verification failed:', 'post_verification_failed')):
+        if reason.startswith(prefix):
+            return kind
+    known = ('input_delivery_uncertain', 'stale_target', 'preflight_unavailable', 'protected_entry',
+             'input_unavailable', 'stale_context', 'entry_evidence_required', 'boundary_unresolved',
+             'observation_expired', 'policy_denied', 'policy_unavailable', 'surface_revoked', 'elevated_target')
+    if reason == 'Input delivery uncertain':
+        return 'input_delivery_uncertain'
+    if reason == 'No confirmed target change':
+        return 'no_confirmed_target_change'
+    if reason == 'Action executed. No fresh observation available.':
+        return 'no_fresh_post_observation'
+    return reason if reason in known else 'other'
+
+
+def literal_observation(before, after, hwnd, text):
+    earlier = {r['hwnd']: r for r in before}
+    later = {r['hwnd']: r for r in after}
+    if not (len(earlier) == len(before) == len(after) == len(later) == 4
+            and earlier.keys() == later.keys() and hwnd in earlier):
+        return {'identical_child_set': False}
+    target = later[hwnd]
+    value = target['value']
+    state = ('exact' if value == text else 'empty' if not value else
+             'prefix' if text.startswith(value) else 'different')
+    return {'identical_child_set': True, 'expected_characters': len(text),
+            'value_state': state, 'target_character_events': target['chars'] - earlier[hwnd]['chars'],
+            'other_panes_unchanged': all(later[h] == earlier[h] for h in earlier if h != hwnd),
+            'click_counts_unchanged': all(later[h]['clicks'] == earlier[h]['clicks'] for h in earlier),
+            'enter_events': sum(r['enters'] for r in after)}
+
+
 def owned_literal_receipt(meta, packet, witnessed):
     """Only the disposable receiving controls can replace a pixel-only effect check."""
     if not witnessed or any(k in meta for k in ('observation_error', 'executed')):
@@ -275,13 +313,14 @@ class FixtureHost:
         meta, packet = self.client.tool('desktop_act', {'envelope': envelope, 'action': {'text': text},
                                       'return_observation': False}, allow_refusal=True)
         self.report['text_reply'] = focus.marker_reply_evidence(meta, packet)
-        reason = meta.get('reason')
-        if isinstance(reason, str) and reason in PIXEL_ONLY_OUTCOMES:
-            self.report['text_reply']['reason'] = PIXEL_ONLY_OUTCOMES[reason]
+        self.report['text_reply']['reason'] = redact_literal_reason(meta.get('reason'))
         self.report['literal_receiver_exact_once'] = False
         # Read even if the reply was ambiguous; a second action must never be
-        # used to discover whether the first landed. Record only booleans.
+        # used to discover whether the first landed. Reports contain no text.
         received = self.inspect()
+        self.report['literal_readback'] = literal_observation(baseline, self.rows, int(cell.key), text)
+        self.report['literal_readback'].update(
+            same_layout=same_grid(actual.grid, received.grid), exact_child_focused=received.focused_editor == cell.key)
         witnessed = (same_grid(actual.grid, received.grid) and received.focused_editor == cell.key
                      and native_literal_witness(baseline, self.rows, int(cell.key), text))
         self.report['literal_receiver_exact_once'] = witnessed

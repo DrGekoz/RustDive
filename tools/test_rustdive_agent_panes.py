@@ -206,3 +206,16 @@ class NativeClickWitnessTests(unittest.TestCase):
                     dict(meta, verdict={'uncertain': {}}), dict(meta, executed=False)):
             self.assertFalse(owned_literal_receipt(bad, packet, verified))
         self.assertFalse(owned_literal_receipt(meta, {'isError': True}, verified))
+
+    def test_literal_failure_reports_a_prefix_without_reporting_content(self):
+        from rustdive_agent_panes_smoke import literal_observation, redact_literal_reason
+
+        before = [dict(hwnd=i, clicks=0, chars=0, enters=0, value='') for i in range(1, 5)]
+        after = [dict(row, chars=2, value='fi') if row['hwnd'] == 3 else dict(row) for row in before]
+        self.assertEqual(literal_observation(before, after, 3, 'fixture'), {
+            'identical_child_set': True, 'expected_characters': 7, 'value_state': 'prefix',
+            'target_character_events': 2, 'other_panes_unchanged': True,
+            'click_counts_unchanged': True, 'enter_events': 0})
+        self.assertEqual(redact_literal_reason('Action executed. Capture failed: private details'), 'post_capture_failed')
+        self.assertEqual(redact_literal_reason('arbitrary private contents'), 'other')
+        self.assertEqual(redact_literal_reason('preflight_unavailable'), 'preflight_unavailable')
