@@ -415,8 +415,8 @@ fn version_value<'a>(data: &'a [u32], key: &str, unit: usize) -> Option<&'a [u16
     let start = data.as_ptr() as usize;
     let offset = address.checked_sub(start)?;
     if bytes == 0
-        || bytes % 2 != 0
-        || address % 2 != 0
+        || !bytes.is_multiple_of(2)
+        || !address.is_multiple_of(2)
         || offset.checked_add(bytes)? > size_of_val(data)
     {
         return None;
