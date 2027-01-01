@@ -52,7 +52,7 @@ The Windows orb keeps the editor and Stop within reach. Ordinary speech and repl
 
 ## Opera GX alongside Edge
 
-On Windows, use `Opera GX` when naming the browser to RustDive. The native launcher and focus route distinguish GX from ordinary Opera even though both use `opera.exe`. The same browser shortcuts as Edge are available in the active GX window: next/previous tab, select all, reload, back, forward, and find. This does not make GX the default browser or change the native-first/CUA fallback rules.
+On Windows, use `Opera GX` when naming the browser to RustDive. The native launcher and focus route distinguish GX from ordinary Opera even though both use `opera.exe`. The same instant commands as Edge are available: next/previous tab, select all, reload, back, forward, and find. On a verified foreground GX window, next and previous use its direct adjacent-tab shortcuts; explicitly requested key chords and other browsers are unchanged. This does not make GX the default browser or change the native-first/CUA fallback rules.
 
 The [Opera GX parity checklist](tools/README.md#opera-gx-browser-parity) mirrors the Edge scenarios without counting them toward the 100-task release gate. The independent hosted Edge results do not certify Opera GX.
 
