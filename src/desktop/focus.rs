@@ -83,10 +83,10 @@ pub fn pick_focus_window<'a>(candidates: &'a [FocusCandidate], target: &str) -> 
         return FocusMatch::None;
     }
     #[cfg(any(windows, test))]
-    if super::win32_plan::opera_gx_alias(target) {
+    if super::gx_focus_plan::opera_gx_alias(target) {
         // A request for the GX edition is an application query, not a title
         // query. Win32 enumeration qualifies verified owners before ranking.
-        return super::win32_plan::pick_opera_gx_windows(candidates, None);
+        return super::gx_focus_plan::pick_opera_gx_windows(candidates, None);
     }
     let needle = target.to_lowercase();
     let mut best_tier: Option<u8> = None;
@@ -102,7 +102,7 @@ pub fn pick_focus_window<'a>(candidates: &'a [FocusCandidate], target: &str) -> 
             // GX's qualified Win32 identity retains the old executable name
             // for ordinary process-name queries. Explicit GX is handled above.
             #[cfg(any(windows, test))]
-            if super::win32_plan::opera_gx_install_identity(app).is_some() {
+            if super::gx_focus_plan::opera_gx_install_identity(app).is_some() {
                 return "opera.exe".to_owned();
             }
             app.trim().to_lowercase()

@@ -363,7 +363,11 @@ pub(super) fn opera_gx_window_identity(path: &Path) -> Option<String> {
         return None;
     }
     let translations = version_value(&data, r"\VarFileInfo\Translation", 1)?;
-    for language in translations.chunks_exact(2) {
+    let (pairs, trailing) = translations.as_chunks::<2>();
+    if !trailing.is_empty() {
+        return None;
+    }
+    for language in pairs {
         let prefix = format!(r"\StringFileInfo\{:04x}{:04x}\", language[0], language[1]);
         let field = |name| {
             let value = version_value(&data, &format!("{prefix}{name}"), size_of::<u16>())?;
