@@ -43,6 +43,19 @@ Each action was verified by RustDive and separately checked in the same owned Ed
 
 The [first loopback attempt](https://github.com/DrGekoz/RustDive/actions/runs/52926111039) and [first fresh-challenge retry](https://github.com/DrGekoz/RustDive/actions/runs/52927193199) stopped after Enter with both pages served but without an independent second-tab witness. The [read-only inventory probe](https://github.com/DrGekoz/RustDive/actions/runs/52928963959) did not obtain a DevTools tab list and stopped before build or input. A [passive diagnostic after the next refusal](https://github.com/DrGekoz/RustDive/actions/runs/52930588315) saw page 2's visible heading with page 1 loaded but hidden. The old harness rejected the expected page 2 marker because of its trailing title decoration. The successful run recognized the nonce marker without requiring a particular decoration and still compared the full caption across the owned-window checks.
 
+## Opera GX: supplemental parity pilots
+
+The Opera GX plan mirrors the ten Edge rows but does not change the canonical 100-task corpus. The three initial ports are untimed, use only synthetic loopback pages in a fresh disposable profile, and require the exact owned foreground browser. The hosted runner is Windows Server 2022 x64 (build 20348), with Opera GX 142.0.6098.68. A separate Windows 11 probe resolved an installed GX build without launching or sending input.
+
+| Supplemental case | Exact source | Outcome |
+| --- | --- | --- |
+| GX-083, back navigation | `73901a6d66876579e7ea3755f46dda7f2f150cbb` | [Passed](https://github.com/DrGekoz/RustDive/actions/runs/53095179883): page 1, page 2 after Enter, then page 1 after Alt+Left; independent page receipt at each stage. |
+| GX-089, form reset | `73901a6d66876579e7ea3755f46dda7f2f150cbb` | [Passed](https://github.com/DrGekoz/RustDive/actions/runs/53095184975): exact field replacement followed by one reset to the default, with no submits or page resource requests. |
+| GX-086, tab retention | `73901a6d66876579e7ea3755f46dda7f2f150cbb` | [Initial failure](https://github.com/DrGekoz/RustDive/actions/runs/53095182498): page 2 was visible; after Ctrl+Shift+Tab the owned window no longer showed either recognized page. No retry action was sent after refusal. |
+| GX-086, tab retention | `63e6509f7c8d26d211582839c5376519c300feb1` | [Passed](https://github.com/DrGekoz/RustDive/actions/runs/53097324364): Enter opened page 2; Ctrl+PageUp and Ctrl+PageDown revisited pages 1 and 2. The independent witness confirmed each heading in the same owned window. |
+
+All four runs confirmed owned browser cleanup. An [Edge back-navigation regression](https://github.com/DrGekoz/RustDive/actions/runs/53093607285) passed with the shared harness. These are three distinct passed GX pilots, not timed acceptance. The seven other Opera GX rows do not have real-app parity evidence. No result on this page establishes a Windows 11 release gate pass.
+
 ## Literal draft staging preview
 
 The [source candidate](https://github.com/DrGekoz/RustDive/commit/64354b9ebd26d50b12cc681d37e1682166eb81b1) adds `draft --for-staging --json`. It returns the unmodified `draft` only if it is a nonempty line of printable ASCII of at most 4096 bytes, with `staging_eligible: true` and `submitted: false`. It rejects multiline drafts without returning a draft; ordinary preview still accepts multiline. This flag does not grant permission, find a target field, type, or submit. A downstream review surface must use the parsed `draft` string, not the JSON envelope or its trailing output newline.
