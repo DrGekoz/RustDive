@@ -38,6 +38,14 @@ class TabBindingTests(unittest.TestCase):
     def act(self):
         self.binding.act(self.client, TITLE, ['Enter'], 'open_second_tab', self.actions)
 
+    def test_tab_switch_uses_gx_direct_navigation_without_changing_edge(self):
+        self.assertEqual(PILOT['tab_chord']('opera-gx', 'left'), ['Ctrl', 'PageUp'])
+        self.assertEqual(PILOT['tab_chord']('opera-gx', 'right'), ['Ctrl', 'PageDown'])
+        self.assertEqual(PILOT['tab_chord']('edge', 'left'), ['Ctrl', 'Shift', 'Tab'])
+        self.assertEqual(PILOT['tab_chord']('edge', 'right'), ['Ctrl', 'Tab'])
+        with self.assertRaisesRegex(PILOT['Refusal'], 'unsupported_tab_direction'):
+            PILOT['tab_chord']('opera-gx', 'up')
+
     def test_requires_exact_title_twice_and_uses_the_window_not_the_uia_name(self):
         self.configure()
         self.act()

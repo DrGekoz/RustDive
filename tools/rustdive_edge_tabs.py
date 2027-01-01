@@ -368,6 +368,14 @@ def run(args, root, execution, observations):
                 execution['loopback_pages_served'] = pages.snapshot()[1]
 
 
+def tab_chord(browser, direction):
+    """GX Ctrl+Tab opens its recent-tab switcher rather than stepping directly."""
+    require(direction in ('left', 'right'), 'unsupported_tab_direction')
+    if browser == 'opera-gx':
+        return ['Ctrl', 'PageUp' if direction == 'left' else 'PageDown']
+    return ['Ctrl', 'Shift', 'Tab'] if direction == 'left' else ['Ctrl', 'Tab']
+
+
 def run_tabs(args, work, env, system, executable, token, initial, pages, execution, observations):
     config = work / 'pilot.toml'
     config.write_text('version=2\n[routing]\nbrain="disabled"\nspeech="disabled"\ndecide="local"\nmotor="direct"\nverify="os"\n', encoding='utf-8')
@@ -423,13 +431,13 @@ def run_tabs(args, work, env, system, executable, token, initial, pages, executi
                 if str(exc) != 'expected_fresh_visible_page_missing' or not pages or pages.snapshot()[1] != [1, 2]:
                     raise
                 title, _ = binding.wait(1, timeout=4)
-                binding.act(client, title, ['Ctrl', 'Tab'], 'select_opened_tab', execution['actions'])
+                binding.act(client, title, tab_chord(args.browser, 'right'), 'select_opened_tab', execution['actions'])
                 title, state = binding.wait(2)
             observations.append({'stage': 'second_tab_visible', **state})
-            for chord, action, current, target in ((['Ctrl', 'Shift', 'Tab'], 'return_to_first_tab', 2, 1),
-                                                    (['Ctrl', 'Tab'], 'return_to_second_tab', 1, 2)):
+            for direction, action, current, target in (('left', 'return_to_first_tab', 2, 1),
+                                                        ('right', 'return_to_second_tab', 1, 2)):
                 title, _ = binding.wait(current)
-                binding.act(client, title, chord, action, execution['actions'])
+                binding.act(client, title, tab_chord(args.browser, direction), action, execution['actions'])
                 title, state = binding.wait(target)
                 observations.append({'stage': action, **state})
             if args.tab_inventory:
