@@ -126,6 +126,28 @@ class EvidenceTests(unittest.TestCase):
         verified = {'status': 'verified', 'verdict': {'confirmed': 'private text'}}
         self.assertEqual(proof.marker_reply_evidence(verified, packet)['verdict'], 'confirmed')
 
+    def test_marker_dispatch_receipt_rejects_uncertain_or_retryable_delivery(self):
+        wire = {'isError': False}
+        bare = {'status': 'executed', 'timings': {'execution_ms': 0}}
+        inert_key = dict(bare, status='applied_unverified', retryable=False,
+                         reason='No confirmed target change')
+        self.assertTrue(proof.marker_receipt_valid(bare, wire))
+        self.assertTrue(proof.marker_receipt_valid(inert_key, wire))
+        for meta, packet in [
+            (dict(inert_key, reason='Input delivery uncertain'), wire),
+            (dict(inert_key, reason='Action executed. Capture failed: details'), wire),
+            (dict(inert_key, retryable=True), wire),
+            (dict(inert_key, timings={}), wire),
+            (dict(inert_key, timings={'execution_ms': True}), wire),
+            (dict(inert_key, timings={'execution_ms': -1}), wire),
+            (dict(inert_key, status='planned'), wire),
+            (dict(inert_key, verdict={'uncertain': {'reason': 'focus moved'}}), wire),
+            (inert_key, {'isError': True}),
+            (inert_key, {}),
+        ]:
+            with self.subTest(meta=meta, packet=packet):
+                self.assertFalse(proof.marker_receipt_valid(meta, packet))
+
 
 if __name__ == '__main__':
     unittest.main()

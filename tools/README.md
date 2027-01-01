@@ -62,6 +62,8 @@ See [release acceptance](../docs/rustdive-acceptance.md). None of these diagnost
 
 On a disposable, unlocked, interactive Windows desktop, the harness opens two owned Win32 windows. The foreground source grants the exact RustDive test child permission to request foreground through Windows' supported cooperative mechanism. The harness calls RustDive's real native MCP `focus_window` for the other owned window, checks the exact Windows foreground handle, and independently checks that the target receives a harmless test key. An MCP acknowledgement alone is not evidence of focus. The harness needs no browser, driver, account, credentials or network.
 
+The inert F6 marker need not change the target's appearance. The v2 report requires both an independent window receipt (one F6 keydown on the target and none on the source) and a non-error MCP dispatch receipt. It accepts `applied_unverified` only for the Owner's exact `No confirmed target change` result with `retryable: false` and an execution timing. Refused, missing, uncertain and retryable receipts do not pass, and the harness never sends another key to resolve an ambiguous reply.
+
 Run from the repository root in PowerShell with a built `deskdive.exe`. Use an existing absolute scratch directory and a report path that does not exist yet:
 
 ```powershell

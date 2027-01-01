@@ -133,7 +133,7 @@ def marker_reply_evidence(meta, packet):
     elapsed = timing.get('execution_ms') if isinstance(timing, dict) else None
     verdict = meta.get('verdict')
     error, retryable = packet.get('isError'), meta.get('retryable')
-    return {
+    evidence = {
         'status': status,
         'is_error': error if type(error) is bool else None,
         'has_execution_timing': type(elapsed) is int and elapsed >= 0,
@@ -141,6 +141,23 @@ def marker_reply_evidence(meta, packet):
         'verdict': next((word for word in ('confirmed', 'contradicted', 'uncertain')
                          if isinstance(verdict, dict) and set(verdict) == {word}), None),
     }
+    if meta.get('reason') == 'No confirmed target change':
+        evidence['reason'] = 'no_confirmed_target_change'
+    return evidence
+
+
+def marker_receipt_valid(meta, packet):
+    """Validate dispatch only; the receiving window must still prove delivery."""
+    reply = marker_reply_evidence(meta, packet)
+    if (reply['is_error'] is not False or not reply['has_execution_timing']
+            or any(key in meta for key in ('verdict', 'observation_error', 'executed'))):
+        return False
+    if reply['status'] == 'executed':
+        return 'retryable' not in meta and 'reason' not in meta
+    # The Owner may settle a successful inert key as unverified because there
+    # was no visible progress. Don't accept interrupted or uncertain delivery.
+    return (reply['status'] == 'applied_unverified' and reply['retryable'] is False
+            and reply.get('reason') == 'no_confirmed_target_change')
 
 
 def snapshot_fields(packet, window, sample):
@@ -520,11 +537,11 @@ def drive(args, root, report, children):
     try:
         meta, packet = client.tool('desktop_act', args_key, allow_refusal=True)
         checks['rustdive_marker_reply'] = marker_reply_evidence(meta, packet)
-        checks['rustdive_marker_executed'] = packet.get('isError') is False and meta.get('status') == 'executed'
+        checks['rustdive_marker_receipt_valid'] = marker_receipt_valid(meta, packet)
     except (OSError, RuntimeError, queue.Empty, ValueError):
         # An absent/failed acknowledgement is not proof that no key was sent.
         checks['rustdive_marker_reply'] = {'status': 'rpc_unavailable'}
-        checks['rustdive_marker_executed'] = False
+        checks['rustdive_marker_receipt_valid'] = False
     client.close()  # settle the sender before the bounded no-duplicates window
 
     report['stage'] = 'marker_witness'
@@ -535,7 +552,7 @@ def drive(args, root, report, children):
     validate_marker_receipts(a, b, source, target, 4, sent_ns, time.perf_counter_ns())
     require(target['activations'] == 1 and owned_foreground(b), 'target_foreground_not_retained')
     checks['exact_target_marker_witnessed'] = True
-    require(checks['rustdive_marker_executed'], 'rustdive_marker_not_executed')
+    require(checks['rustdive_marker_receipt_valid'], 'rustdive_marker_receipt_unconfirmed')
     require(client.proc.returncode == 0, 'mcp_shutdown_not_clean')
 
 
@@ -576,7 +593,7 @@ def main(argv=None):
         output = args.report.open('x', encoding='ascii', newline='\n')
     except OSError:
         parser.error('--report could not be created exclusively; no desktop actions attempted')
-    report = {'schema': 'rustdive.owned_window_focus_proof.v1', 'status': 'setup_blocked',
+    report = {'schema': 'rustdive.owned_window_focus_proof.v2', 'status': 'setup_blocked',
               'stage': 'preflight', 'reason': None, 'checks': {}}
     setup_stages = {'preflight', 'fixture_a', 'fixture_b', 'source_foreground', 'mcp_startup'}
     with output:
