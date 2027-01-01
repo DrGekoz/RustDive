@@ -246,7 +246,8 @@ def remove_owned_work(root, diagnostic=None):
             diagnostic.update(os_error=getattr(error[1], 'winerror', None), operation=operation.__name__,
                               attributes=attrs, depth=len(path.relative_to(work).parts),
                               name=path.name if re.fullmatch(r'[A-Za-z_ ]{1,36}', path.name) else None)
-        if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or
+        is_owned_node = stat.S_ISREG(info.st_mode) or (operation.__name__ == 'rmdir' and stat.S_ISDIR(info.st_mode))
+        if (path == work or path.resolve(strict=True) != path or not is_owned_node or
                 attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT or not attrs & stat.FILE_ATTRIBUTE_READONLY):
             raise error[1]
         path.chmod(info.st_mode | stat.S_IWRITE)

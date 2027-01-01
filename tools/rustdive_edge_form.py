@@ -155,6 +155,10 @@ class Binding:
         require(self.hwnd is None or window['hwnd'] == self.hwnd, 'owned_foreground_hwnd_changed')
         self.diagnostics[browser_reason(self.browser, 'edge_foreground_seen', 'opera_gx_foreground_seen')] = True
         sample = decode_title(window['title'], self.token)
+        if self.browser == 'opera-gx':
+            self.diagnostics['static_form_title_seen'] = window['title'].startswith('Offline RustDive form')
+            self.diagnostics['fixture_prefix_seen'] = window['title'].startswith(self.token + '-')
+            self.diagnostics['parsed_form_caption'] = sample is not None
         if sample is None or not self.ready():
             return None
         suffix, state = sample
@@ -275,6 +279,8 @@ def run(args, root, execution, observations, servers):
         error = exc
         raise
     finally:
+        if fixture is not None:
+            execution['page_diagnostics']['loopback_pages_served'] = fixture.snapshot()[1]
         cleaned = False
         if args.browser == 'opera-gx':
             PILOT_BROWSER['request_owned_close'](proc, binding.hwnd)

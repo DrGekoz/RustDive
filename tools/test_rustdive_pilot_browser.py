@@ -106,6 +106,10 @@ class BrowserResolverTests(unittest.TestCase):
         root = self.local_appdata / 'pilot'
         file = self.executable(root / 'work' / 'profile' / 'browser-data')
         file.chmod(0o444)
+        if __import__('os').name == 'nt':
+            # Opera GX creates a read-only Downloads directory inside the profile.
+            (file.parent / 'Downloads').mkdir()
+            (file.parent / 'Downloads').chmod(0o444)
         record = root / 'witness.json'
         record.write_text('{}', encoding='utf-8')
         POLICY['remove_owned_work'](root)
