@@ -62,6 +62,8 @@ Provide exactly one source: `--context-file <FILE>` or an explicit pipe/redirect
 
 With the [optional Pi extension](integrations/pi/README.md), `/rustdive-draft <instruction>` reads the latest completed reply from that Pi session and shows a local draft. Choosing **Stage in Pi editor** places the literal line in the same editor; it does not submit. The Windows 11 ConPTY test verified cancellation while typing, multiline refusal and exact editor staging with no second Pi model request. It did not test external Windows Terminal pane discovery.
 
+For an [opt-in Hermes Ink preview](integrations/hermes/README.md), the plugin prepares a draft from the focused session's latest verified reply. Only the patched local Ink composer can stage it, and a separate mouse confirmation is required to send. The plugin has no send interface. Physical Windows input and Lemonade are not release-verified.
+
 For a source build at this revision, append `--for-staging` to the JSON example to require one nonempty printable ASCII line (up to 4,096 bytes). On success the exact string is in `draft`, with `staging_eligible: true` and `submitted: false`. Newlines, terminal control characters, and oversized results are rejected, not rewritten. Use only the parsed `draft` string, not the enclosing JSON or its output newline; this flag does not authorize input or bind an editor.
 
 The [staging tests](docs/rustdive-desktop-results.md#literal-draft-staging-preview) used a deterministic responder for a separate offline Edge insertion pilot and [real Pi CLI output](docs/rustdive-desktop-results.md#actual-pi-cli-output-to-draft) for a separate preview benchmark. Neither exercised terminal typing. The previously packaged Windows preview does not have `--for-staging`.

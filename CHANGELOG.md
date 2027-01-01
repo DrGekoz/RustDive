@@ -16,6 +16,7 @@
 - Added explicit UTF-8 stdin for draft context, with the same 48 KiB size limit as files. The draft still cannot type or submit, and invalid input cannot reach the provider.
 - Added `draft --for-staging --json`: opt-in validation preserves one literal printable ASCII line and refuses line breaks or control characters. It does not bind a terminal pane or authorize input.
 - Added an opt-in Pi 1.11.0 extension that reads only the latest completed reply from its own session and uses a local RustDive draft provider. Review can stage one literal line in the same editor without sending it. Editing during composition cancels the pending draft.
+- Added an opt-in Hermes gateway draft plugin and pinned Ink compatibility patch. Only a mouse-selected local Ink composer can stage a validated literal from the latest completed reply; a separate mouse confirmation is required for submission. The plugin has no send RPC or history enumeration.
 - Added an opt-in Win32 hardware check that verifies two independently painted frames through one capture session bound to an owned window. It does not enable continuous capture in the product.
 - Added an explicit-pipe mode to the draft benchmark and published the independently checked pass counts and missing diagnostic identifiers.
 - Defined the 100 real-application acceptance cases and added an evidence gate that refuses timed results until every case is accepted. Added a Windows input-desktop capability check; it is not a task run.
