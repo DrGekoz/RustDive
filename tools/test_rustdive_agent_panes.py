@@ -182,3 +182,27 @@ class NativeClickWitnessTests(unittest.TestCase):
                      dict(good, observation_error='protection_changed')):
             self.assertFalse(client_click_receipt(meta, {'isError': False}))
         self.assertFalse(client_click_receipt(good, {'isError': True}))
+
+    def test_owned_text_requires_complete_dispatch_and_exact_target_readback(self):
+        from rustdive_agent_panes_smoke import owned_literal_receipt, native_literal_witness
+
+        draft = 'Review the parser once.'
+        before = [dict(hwnd=i, clicks=1, chars=0, enters=0, value='') for i in (4, 1, 3, 2)]
+        def after(hwnd=3, text=draft, **changes):
+            update = dict(value=text, chars=len(text)) | changes
+            return [dict(row, **update) if row['hwnd'] == hwnd else dict(row) for row in before]
+
+        meta = {'status': 'applied_unverified', 'reason': 'Target pixels changed. The requested effect is unverified',
+                'retryable': False, 'timings': {'execution_ms': 4}}
+        packet = {'isError': False}
+        verified = native_literal_witness(before, after()[::-1], 3, draft)
+        self.assertTrue(owned_literal_receipt(meta, packet, verified))
+        for invalid in (before, after(4), after(text=draft[:-1]), after(enters=1),
+                        after(chars=2*len(draft)), after()[:-1], [*after(), after()[0]]):
+            self.assertFalse(owned_literal_receipt(meta, packet, native_literal_witness(before, invalid, 3, draft)))
+        for bad in (dict(meta, reason='Input delivery uncertain'),
+                    dict(meta, reason='Action executed. Capture failed: lost focus'),
+                    dict(meta, retryable=True), dict(meta, observation_error='protected entry'),
+                    dict(meta, verdict={'uncertain': {}}), dict(meta, executed=False)):
+            self.assertFalse(owned_literal_receipt(bad, packet, verified))
+        self.assertFalse(owned_literal_receipt(meta, {'isError': True}, verified))

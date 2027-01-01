@@ -151,6 +151,41 @@ def native_click_witness(before, after, hwnd):
                for h, row in earlier.items())
 
 
+PIXEL_ONLY_OUTCOMES = {
+    'Target pixels changed. The requested effect is unverified': 'pixels_changed_effect_unverified',
+    'Insufficient local evidence': 'insufficient_local_evidence',
+    'No clear target change. The effect may be outside the region': 'no_clear_target_change',
+}
+
+
+def owned_literal_receipt(meta, packet, witnessed):
+    """Only the disposable receiving controls can replace a pixel-only effect check."""
+    if not witnessed or any(k in meta for k in ('observation_error', 'executed')):
+        return False
+    if accepted(meta, packet):
+        return True
+    receipt = focus.marker_reply_evidence(meta, packet)
+    reason = meta.get('reason')
+    # These exact pixel-only outcomes follow a completed dispatch in work.rs.
+    # Capture failures, missing replies, partial input and refusals stay fail-closed.
+    return (receipt['status'] == 'applied_unverified' and receipt['is_error'] is False
+            and receipt['has_execution_timing'] and receipt['retryable'] is False
+            and 'verdict' not in meta and isinstance(reason, str) and reason in PIXEL_ONLY_OUTCOMES)
+
+
+def native_literal_witness(before, after, hwnd, text):
+    earlier = {r['hwnd']: r for r in before}
+    later = {r['hwnd']: r for r in after}
+    if not (len(earlier) == len(before) == len(after) == len(later) == 4
+            and earlier.keys() == later.keys() and hwnd in earlier and earlier[hwnd]['value'] == ''):
+        return False
+    return all(later[h]['value'] == (text if h == hwnd else row['value'])
+               and later[h]['chars'] == row['chars'] + (len(text) if h == hwnd else 0)
+               and later[h]['clicks'] == row['clicks']
+               and later[h]['enters'] == row['enters'] == 0
+               for h, row in earlier.items())
+
+
 class FixtureHost:
     """This adapter accepts only the nonce-bound test HWND/PID it launched."""
     def __init__(self, native, client, child, target, report):
@@ -236,10 +271,22 @@ class FixtureHost:
                       and actual.focused_editor == cell.key and actual.value == '', 'native_editor_changed_before_dispatch')
         self.types += 1
         self.report['text_attempts'] = self.types
+        baseline = list(self.rows)
         meta, packet = self.client.tool('desktop_act', {'envelope': envelope, 'action': {'text': text},
                                       'return_observation': False}, allow_refusal=True)
         self.report['text_reply'] = focus.marker_reply_evidence(meta, packet)
-        focus.require(accepted(meta, packet), 'native_text_receipt_unconfirmed')
+        reason = meta.get('reason')
+        if isinstance(reason, str) and reason in PIXEL_ONLY_OUTCOMES:
+            self.report['text_reply']['reason'] = PIXEL_ONLY_OUTCOMES[reason]
+        self.report['literal_receiver_exact_once'] = False
+        # Read even if the reply was ambiguous; a second action must never be
+        # used to discover whether the first landed. Record only booleans.
+        received = self.inspect()
+        witnessed = (same_grid(actual.grid, received.grid) and received.focused_editor == cell.key
+                     and native_literal_witness(baseline, self.rows, int(cell.key), text))
+        self.report['literal_receiver_exact_once'] = witnessed
+        focus.require(witnessed, 'native_text_receiver_unconfirmed')
+        focus.require(owned_literal_receipt(meta, packet, witnessed), 'native_text_receipt_unconfirmed')
 
 
 def run(args, root, report):
