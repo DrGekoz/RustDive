@@ -28,7 +28,8 @@ use crate::{
         },
     },
     subprocess::{
-        Helper, HelperConfig, HelperError, HelperKind, OsSupervisor, STATELESS_TIMEOUT, Supervisor,
+        ADAPTER_STARTUP_TIMEOUT, Helper, HelperConfig, HelperError, HelperKind, OsSupervisor,
+        STATELESS_TIMEOUT, Supervisor,
     },
     surface::SurfaceBindingRef,
 };
@@ -369,43 +370,61 @@ fn owned_editor_diagnostics() -> bool {
 }
 
 impl EditorSession {
+    async fn start(
+        supervisor: &dyn Supervisor,
+        executable: &std::path::Path,
+    ) -> Result<Self, DesktopError> {
+        let mut config = HelperConfig::new(
+            HelperKind::ExternalSurface,
+            executable.into(),
+            8,
+            EDITOR_REPLY_LIMIT,
+        );
+        config.timeout = ADAPTER_STARTUP_TIMEOUT;
+        config.args.push(EDITOR_ARG.into());
+        tokio::time::timeout(ADAPTER_STARTUP_TIMEOUT, async {
+            let helper = supervisor
+                .spawn(config, CancellationToken::new())
+                .await
+                .map_err(transport_error)?;
+            let ready = helper.receive().await.map_err(transport_error)?;
+            if !ready.is_empty() {
+                return Err(transport_error(HelperError::Io));
+            }
+            Ok(Self {
+                helper: Some(helper),
+                serial: 0,
+            })
+        })
+        .await
+        .map_err(|_| transport_error(HelperError::TimedOut))?
+    }
+
+    #[cfg(windows)]
+    pub(crate) async fn prepare() -> Result<Self, DesktopError> {
+        let executable = HELPER_EXE
+            .get()
+            .ok_or_else(|| transport_error(HelperError::SpawnFailed))?;
+        Self::start(&OsSupervisor, executable).await
+    }
+
     /// Once a character query was sent, a lost or mismatched reply must
     /// stop the remaining text. Never restart the helper mid-action.
     pub(crate) fn interrupted(&self) -> bool {
         self.serial != 0 && self.helper.is_none()
     }
 
-    async fn sample(
-        &mut self,
-        supervisor: &dyn Supervisor,
-        executable: &std::path::Path,
-    ) -> Result<Reply, DesktopError> {
+    async fn sample(&mut self) -> Result<Reply, DesktopError> {
         let started = Instant::now();
         let mut diag = EditorSampleDiagnostic {
             stage: "startup",
             serial: self.serial + 1,
             started,
         };
-        let helper = match self.helper.take() {
-            Some(helper) => helper,
-            None if self.serial == 0 => {
-                // The supervisor's framed transport keeps stdin open, bounds
-                // each record and monitors the process until this handle drops.
-                let mut config = HelperConfig::new(
-                    HelperKind::ExternalSurface,
-                    executable.into(),
-                    8,
-                    EDITOR_REPLY_LIMIT,
-                );
-                config.timeout = STATELESS_TIMEOUT;
-                config.args.push(EDITOR_ARG.into());
-                supervisor
-                    .spawn(config, CancellationToken::new())
-                    .await
-                    .map_err(transport_error)?
-            }
-            None => return Err(transport_error(HelperError::Exited)),
-        };
+        let helper = self
+            .helper
+            .take()
+            .ok_or_else(|| transport_error(HelperError::Exited))?;
         self.serial += 1;
         diag.stage = "send";
         helper
@@ -444,6 +463,9 @@ fn serve_editor(
     mut output: impl Write,
     mut sample: impl FnMut() -> Reply,
 ) -> io::Result<()> {
+    // Readiness is transport-only; the caller must still request fresh focus.
+    output.write_all(&0u32.to_be_bytes())?;
+    output.flush()?;
     for serial in 1u64.. {
         let mut request = [0; 12];
         if input.read(&mut request[..1])? == 0 {
@@ -481,7 +503,7 @@ impl super::SemanticCoordinator {
             .run(STATELESS_TIMEOUT, || {
                 Box::pin(async move {
                     match session {
-                        Some(session) => session.sample(&OsSupervisor, client.executable).await,
+                        Some(session) => session.sample().await,
                         None => client
                             .query(Query::Editor { classify: true })
                             .await
@@ -1721,6 +1743,17 @@ mod tests {
     }
 
     #[test]
+    fn editor_wire_reports_readiness_without_sampling_focus() {
+        let mut output = Vec::new();
+        serve_editor(io::empty(), &mut output, || {
+            panic!("no editor query was sent")
+        })
+        .unwrap();
+        // One empty frame is startup acknowledgement, not entry evidence.
+        assert_eq!(output, [0, 0, 0, 0]);
+    }
+
+    #[test]
     fn editor_wire_samples_each_request_and_rejects_replay_or_truncation() {
         let record = |n: u64| [8u32.to_be_bytes().as_slice(), &n.to_be_bytes()].concat();
         let mut samples = 0;
@@ -1733,6 +1766,9 @@ mod tests {
         .unwrap();
         assert_eq!(samples, 2);
         let mut input = output.as_slice();
+        let mut ready = [1; 4];
+        input.read_exact(&mut ready).unwrap();
+        assert_eq!(ready, [0; 4]);
         for i in 1..=2 {
             let mut size = [0; 4];
             input.read_exact(&mut size).unwrap();
@@ -1758,6 +1794,8 @@ mod tests {
             Exit,
             Timeout,
             Replay,
+            MalformedReady,
+            MissingReady,
         }
         struct Fixture {
             end: End,
@@ -1773,7 +1811,7 @@ mod tests {
                 _: CancellationToken,
             ) -> BoxFuture<'_, Result<Box<dyn Helper>, HelperError>> {
                 assert_eq!(config.kind, HelperKind::ExternalSurface);
-                assert_eq!(config.timeout, STATELESS_TIMEOUT);
+                assert_eq!(config.timeout, ADAPTER_STARTUP_TIMEOUT);
                 self.starts.fetch_add(1, SeqCst);
                 let process = Process(self.end, self.requests.clone(), self.stopped.clone());
                 Box::pin(async move { Ok(Box::new(process) as Box<dyn Helper>) })
@@ -1796,6 +1834,18 @@ mod tests {
             fn receive(&self) -> BoxFuture<'_, Result<Vec<u8>, HelperError>> {
                 Box::pin(async move {
                     let mut serial = self.1.load(SeqCst) as u64;
+                    if serial == 0 {
+                        if matches!(self.0, End::MissingReady) {
+                            return std::future::pending().await;
+                        }
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        assert_eq!(self.1.load(SeqCst), 0, "startup must not sample focus");
+                        return Ok(if matches!(self.0, End::MalformedReady) {
+                            vec![1]
+                        } else {
+                            vec![]
+                        });
+                    }
                     if serial == 2 && matches!(self.0, End::UnsupportedThenProtected) {
                         return Ok(serde_json::to_vec(&(
                             serial,
@@ -1809,6 +1859,7 @@ mod tests {
                             End::Exit => return Err(HelperError::Exited),
                             End::Timeout => return std::future::pending().await,
                             End::Replay => serial -= 1,
+                            End::MalformedReady | End::MissingReady => unreachable!(),
                         }
                     }
                     Ok(serde_json::to_vec(&(serial, editor_reply(serial == 3))).unwrap())
@@ -1828,12 +1879,14 @@ mod tests {
                 requests: Default::default(),
                 stopped: Default::default(),
             };
-            let mut session = EditorSession::default();
             let exe = std::path::Path::new("test");
+            let started = Instant::now();
+            let mut session = EditorSession::start(&fixture, exe).await.unwrap();
+            assert!(started.elapsed() > STATELESS_TIMEOUT);
+            assert_eq!(fixture.requests.load(SeqCst), 0);
             let mut prefix = String::new();
             for ch in "😀abc".chars() {
-                let reply =
-                    tokio::time::timeout(STATELESS_TIMEOUT, session.sample(&fixture, exe)).await;
+                let reply = tokio::time::timeout(STATELESS_TIMEOUT, session.sample()).await;
                 match reply {
                     Ok(Ok(Reply::Entry {
                         protected: false, ..
@@ -1858,9 +1911,25 @@ mod tests {
             assert_eq!(prefix, "😀a");
             assert!(session.interrupted());
             assert!(fixture.stopped.is_cancelled());
-            assert!(session.sample(&fixture, exe).await.is_err());
+            assert!(session.sample().await.is_err());
             assert_eq!(fixture.starts.load(SeqCst), 1);
             assert_eq!(fixture.requests.load(SeqCst), 3);
+        }
+        for end in [End::MalformedReady, End::MissingReady] {
+            let fixture = Fixture {
+                end,
+                starts: Default::default(),
+                requests: Default::default(),
+                stopped: Default::default(),
+            };
+            assert!(
+                EditorSession::start(&fixture, std::path::Path::new("test"))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(fixture.starts.load(SeqCst), 1);
+            assert_eq!(fixture.requests.load(SeqCst), 0);
+            assert!(fixture.stopped.is_cancelled());
         }
     }
 

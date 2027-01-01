@@ -886,7 +886,18 @@ impl Driver for Win32Desktop {
         if editor.window != window {
             return Err(DesktopError::Preflight(RefusalCode::StaleTarget));
         }
-        let mut session = semantic::uia::EditorSession::default();
+        edge.check()
+            .inspect_err(owned_text_diag("owner_before_uia"))?;
+        let mut session = if self.semantics.is_some() {
+            semantic::uia::EditorSession::prepare()
+                .await
+                .inspect_err(owned_text_diag("uia_startup"))
+                .map_err(|_| unavailable())?
+        } else {
+            semantic::uia::EditorSession::default()
+        };
+        edge.check()
+            .inspect_err(owned_text_diag("owner_before_uia"))?;
         for (index, unit) in text::units(text).enumerate() {
             if index > 0 {
                 tokio::time::sleep(TEXT_CHAR_GAP).await;

@@ -347,7 +347,7 @@ def run(args, root, report):
     # Read a bounded stderr stream and retain fixed diagnostic tokens only.
     class DiagnosticMcp(Mcp):
         def read_err(self):
-            pattern = re.compile(rb'rd_owned_text_stop:(owner_before_uia|live_uia|native_preflight|'
+            pattern = re.compile(rb'rd_owned_text_stop:(owner_before_uia|uia_startup|live_uia|native_preflight|'
                                  rb'missing_pinned_uia_editor|matching_editor|owner_before_send|'
                                  rb'freshness_window|native_keyboard)\r?\n')
             sample = re.compile(rb'rd_owned_uia_sample:(startup|send|receive|decode|serial|late):'
