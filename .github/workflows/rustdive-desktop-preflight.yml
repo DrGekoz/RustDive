@@ -2,6 +2,17 @@ name: RustDive desktop host preflight
 
 "on":
   workflow_dispatch:
+    inputs:
+      browser:
+        description: Browser for an opt-in pilot on the disposable runner
+        type: choice
+        default: edge
+        options: [edge, opera-gx]
+      scenario:
+        description: Host-only preflight or one untimed native browser case
+        type: choice
+        default: preflight
+        options: [preflight, back, tabs, form, zoom, draft, source]
 
 permissions:
   contents: read
@@ -9,7 +20,10 @@ permissions:
 jobs:
   windows-host:
     runs-on: windows-2022
-    timeout-minutes: 5
+    timeout-minutes: 18
+    env:
+      BROWSER_PILOT: ${{ inputs.browser }}
+      SCENARIO_PILOT: ${{ inputs.scenario }}
     defaults:
       run:
         shell: cmd
@@ -21,6 +35,85 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: python -I -B -m unittest discover -s tools -p test_rustdive_desktop_gate.py
+        run: python -I -B -m unittest discover -s tools -p "test_rustdive*.py"
       - name: Verify Windows grants foreground to an owned fixture (no input)
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
+      - name: Prepare pinned Opera GX without starting it
+        if: inputs.scenario != 'preflight' && inputs.browser == 'opera-gx'
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:ImageOS -ne 'win22') { throw 'runner not approved' }
+          $root = Join-Path $env:LOCALAPPDATA 'Programs/Opera GX'
+          if (Test-Path -LiteralPath $root) { throw 'refusing to reuse an Opera profile or install' }
+          $installer = Join-Path $env:RUNNER_TEMP 'Opera-GX-142.0.6098.68-x64.exe'
+          $url = 'https://get.geo.opera.com/pub/opera_gx/142.0.6098.68/win/Opera_GX_142.0.6098.68_Setup_x64.exe'
+          # Pinned from the microsoft/winget-pkgs Opera.OperaGX x64 installer manifest.
+          $expected = 'ECD3BCCA5431784EE1A7826A8A4FDA0D3292B492C5CFE46880B3E043A2F4F9B9'
+          Invoke-WebRequest -Uri $url -OutFile $installer -TimeoutSec 110
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -cne $expected) { throw 'installer digest mismatch' }
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne 'Valid' -or
+              $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -notin @('Opera Norway AS', 'Opera Software AS')) {
+            throw 'installer publisher or signature not accepted'
+          }
+          $argsList = "--silent --allusers=0 --singleprofile=1 --copyonly=1 --installfolder=`"$root`" --launchopera=0 --setdefaultbrowser=0"
+          $process = Start-Process -FilePath $installer -ArgumentList $argsList -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Opera GX standalone extraction failed' }
+          if (!(Test-Path -LiteralPath (Join-Path $root '142.0.6098.68/opera.exe')) -and
+              !(Test-Path -LiteralPath (Join-Path $root 'opera.exe'))) { throw 'Opera GX browser image missing' }
+      - name: Witness only the owned initial browser state
+        if: inputs.scenario != 'preflight'
+        shell: pwsh
+        run: |
+          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py'; source = 'rustdive_browser_page_source.py' }
+          if (!$cases.ContainsKey($env:SCENARIO_PILOT) -or $env:BROWSER_PILOT -notin @('edge','opera-gx')) { throw 'unsupported browser pilot' }
+          # Force an array even for a single flag, otherwise splatting a string splits its characters.
+          [string[]]$extra = @(switch ($env:SCENARIO_PILOT) {
+            'tabs' { @('--runner', 'windows-2022') }
+            'zoom' { @('--scenario', 'zoom') }
+            'draft' { @('--draft-pilot') }
+            'source' { @('--private-loopback-witness') }
+          })
+          $script = Join-Path 'tools' $cases[$env:SCENARIO_PILOT]
+          python -I -B $script --browser $env:BROWSER_PILOT --witness-only --scratch $env:RUNNER_TEMP @extra
+      - name: Build RustDive from this checkout
+        if: inputs.scenario != 'preflight'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.101.0 build --locked --bin deskdive
+      - name: Execute exactly one RustDive native pilot
+        if: inputs.scenario != 'preflight'
+        shell: pwsh
+        run: |
+          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py'; source = 'rustdive_browser_page_source.py' }
+          # Force an array even for a single flag, otherwise splatting a string splits its characters.
+          [string[]]$extra = @(switch ($env:SCENARIO_PILOT) {
+            'tabs' { @('--runner', 'windows-2022') }
+            'zoom' { @('--scenario', 'zoom') }
+            'draft' { @('--draft-pilot') }
+            'source' { @('--private-loopback-witness') }
+          })
+          $script = Join-Path 'tools' $cases[$env:SCENARIO_PILOT]
+          $exe = Join-Path $pwd 'target/debug/deskdive.exe'
+          python -I -B $script --browser $env:BROWSER_PILOT --scratch $env:RUNNER_TEMP --exe $exe @extra
+      - name: Retain redacted, separate execution and witness receipts
+        if: always() && inputs.scenario != 'preflight'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.browser }}-${{ inputs.scenario }}-receipts
+          path: |
+            ${{ runner.temp }}/rustdive-edge-rd*/execution.json
+            ${{ runner.temp }}/rustdive-edge-rd*/witness.json
+            ${{ runner.temp }}/rustdive-opera-gx-rd*/execution.json
+            ${{ runner.temp }}/rustdive-opera-gx-rd*/witness.json
+            ${{ runner.temp }}/rustdive-edge-draft-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-draft-*/witness.json
+            ${{ runner.temp }}/rustdive-opera-gx-draft-*/execution.json
+            ${{ runner.temp }}/rustdive-opera-gx-draft-*/witness.json
+          if-no-files-found: warn
+          retention-days: 14

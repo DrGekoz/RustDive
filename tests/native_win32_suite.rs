@@ -19,6 +19,8 @@ pub mod focus;
 use focus::{FocusCandidate, FocusMatch};
 #[path = "../src/desktop/win32/plan.rs"]
 pub mod plan_contract;
+// Match the focus types from this harness's compiled copy, not the library copy.
+use plan_contract as gx_focus_plan;
 
 // Run the actual pitch, tile and observation policy code on all builders.
 #[path = "../src/desktop/win32"]

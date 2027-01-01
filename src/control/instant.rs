@@ -63,6 +63,15 @@ pub(super) fn parse_browser(text: &str, active_window: Option<&WindowInfo>) -> O
     Some(Update::Ready(Action::Key { chord }))
 }
 
+#[cfg(any(windows, test))]
+pub(super) fn opera_gx_adjacent_tab_key(chord: &[String]) -> Option<&'static str> {
+    match chord {
+        [ctrl, tab] if ctrl == "Ctrl" && tab == "Tab" => Some("PageDown"),
+        [ctrl, shift, tab] if ctrl == "Ctrl" && shift == "Shift" && tab == "Tab" => Some("PageUp"),
+        _ => None,
+    }
+}
+
 fn open_url(target: &str) -> Option<Update> {
     if target.starts_with('-') || target.contains(|c: char| c.is_whitespace() || c.is_control()) {
         return None;
@@ -145,9 +154,13 @@ pub(super) fn is_browser(window: Option<&WindowInfo>) -> bool {
         );
     if !app.is_empty() && !generic {
         // Hyphenated app IDs such as google-chrome and microsoft-edge split into tokens.
-        return app
-            .split(boundary)
-            .any(|token| NAMES.contains(&token) || matches!(token, "msedge" | "edge" | "arc"));
+        // Win32's `opera.exe` hosts both Opera editions; this is a foreground
+        // browser check, not a claim about which edition is running. Do not
+        // admit Opera launchers or helpers just because their names contain it.
+        return app.split(boundary).any(|token| match token {
+            "opera" if app.ends_with(".exe") => app == "opera.exe",
+            _ => NAMES.contains(&token) || matches!(token, "msedge" | "edge" | "arc"),
+        });
     }
     let title = window.title.trim().to_ascii_lowercase();
     TITLE_EXACT.contains(&title.as_str())
@@ -322,6 +335,58 @@ mod tests {
     }
 
     #[test]
+    fn opera_and_edge_foreground_shortcuts_use_the_same_exact_commands() {
+        let (modifier, back, forward) = crate::desktop::BROWSER_SHORTCUTS;
+        let cases: &[(&str, &[&str])] = &[
+            ("next tab", &["Ctrl", "Tab"]),
+            ("previous tab", &["Ctrl", "Shift", "Tab"]),
+            ("select all", &[modifier, "a"]),
+            ("reload", &[modifier, "r"]),
+            ("back", &back),
+            ("forward", &forward),
+            ("find", &[modifier, "f"]),
+        ];
+        let window = |app: &str, title: &str| WindowInfo {
+            editable: None,
+            id: "0x10".into(),
+            title: title.into(),
+            app: Some(app.into()),
+            bounds: None,
+        };
+        for &(text, keys) in cases {
+            for app in ["opera.exe", "msedge.exe"] {
+                assert_eq!(
+                    parse_browser(text, Some(&window(app, "Page without a browser suffix"))),
+                    Some(Update::Ready(Action::Key {
+                        chord: keys.iter().map(|key| (*key).to_owned()).collect(),
+                    })),
+                    "{app}: {text}"
+                );
+            }
+            for app in [
+                "",
+                "Code.exe",
+                "Chrome_WidgetWin_1",
+                "opera-gx-launcher.exe",
+            ] {
+                assert_eq!(
+                    parse_browser(text, Some(&window(app, "Page - Opera GX"))),
+                    None
+                );
+            }
+            for browser in ["Opera GX", "Microsoft Edge"] {
+                assert_eq!(
+                    parse_browser(
+                        &format!("{text} in {browser}"),
+                        Some(&window("opera.exe", "Test"))
+                    ),
+                    None
+                );
+            }
+        }
+    }
+
+    #[test]
     fn browser_shortcuts_are_exact_and_require_browser_focus() {
         let mut window = WindowInfo {
             editable: None,
@@ -346,6 +411,32 @@ mod tests {
         for text in ["select all", "刷新", "back", "forward", "查找"] {
             assert_eq!(parse_browser(text, Some(&window)), None);
             assert_eq!(parse_browser(text, None), None);
+        }
+    }
+
+    #[test]
+    fn opera_gx_adjacent_tabs_use_direct_shortcuts_without_rewriting_other_keys() {
+        let keys = |chord: &[&str]| {
+            chord
+                .iter()
+                .map(|key| (*key).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            opera_gx_adjacent_tab_key(&keys(&["Ctrl", "Tab"])),
+            Some("PageDown")
+        );
+        assert_eq!(
+            opera_gx_adjacent_tab_key(&keys(&["Ctrl", "Shift", "Tab"])),
+            Some("PageUp")
+        );
+        for chord in [
+            &["Tab"][..],
+            &["Alt", "Tab"],
+            &["Ctrl", "f"],
+            &["Ctrl", "PageUp"],
+        ] {
+            assert_eq!(opera_gx_adjacent_tab_key(&keys(chord)), None);
         }
     }
 }

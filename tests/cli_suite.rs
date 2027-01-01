@@ -32,7 +32,13 @@ fn closed_stderr_preserves_the_config_exit_code_and_json_error() {
 }
 
 #[test]
-fn help_describes_all_four_commands_and_their_options() {
+fn help_describes_fork_commands_using_the_invoked_executable() {
+    let exe = std::path::Path::new(BIN)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let prefix = format!("{exe} ");
     for (args, options) in [
         (
             vec!["--help"],
@@ -87,15 +93,44 @@ fn help_describes_all_four_commands_and_their_options() {
             (2..=3).contains(
                 &examples
                     .lines()
-                    .filter(|s| s.trim().starts_with("deskdive "))
+                    .filter(|s| s.trim().starts_with(&prefix))
                     .count()
-            )
+            ),
+            "{args:?}: {examples}"
         );
-        assert!(help.contains("https://deskdive.dev/"));
+        assert!(help.contains("https://github.com/DrGekoz/RustDive"));
         assert!(!help.contains("--demo"));
         for option in options {
             assert!(usage.contains(option), "Missing {option} in {args:?}");
         }
+    }
+}
+
+#[test]
+fn renamed_windows_style_preview_has_runnable_help_examples() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = dir.path().join(if cfg!(windows) {
+        "RustDive.exe"
+    } else {
+        "rustdive"
+    });
+    std::fs::copy(BIN, &installed).unwrap();
+    let expected = format!(
+        "{} mcp --print-config",
+        installed.file_name().unwrap().to_str().unwrap()
+    );
+    for args in [&["--help"][..], &["mcp", "--help"]] {
+        let output = Command::new(&installed).args(args).output().unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{args:?}"
+        );
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.lines().any(|line| line.trim() == expected), "{help}");
+        assert!(
+            !help.contains(dir.path().to_str().unwrap()),
+            "printed the installation path"
+        );
     }
 }
 
@@ -131,8 +166,13 @@ fn explicit_json_usage_errors_are_single_redacted_objects() {
     }
     for flag in ["--help", "--version"] {
         let output = Command::new(BIN).args(["--json", flag]).output().unwrap();
-        assert!(output.status.success());
-        assert!(String::from_utf8_lossy(&output.stdout).contains("deskdive"));
+        assert!(output.status.success() && output.stderr.is_empty());
+        let text = String::from_utf8(output.stdout).unwrap();
+        if flag == "--help" {
+            assert!(text.contains("https://github.com/DrGekoz/RustDive"));
+        } else {
+            assert_eq!(text.trim(), concat!("rustdive ", env!("CARGO_PKG_VERSION")));
+        }
     }
 }
 
@@ -4438,12 +4478,18 @@ fn boundary_edits_preserve_auto_routes_and_unrelated_settings() {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
+        // A dummy credential can resolve a catalog route during inspection,
+        // but cannot authorize the runtime to contact a hosted model by default.
+        assert!(out.status.success(), "{out:?}");
         assert!(
-            out.status.success() && !stderr.contains("No brain selected"),
+            stderr.contains("No brain selected. Use a local route"),
             "{out:?}"
         );
         assert!(
-            stderr.contains("task_kind=plan") && stderr.contains("blocked_regions=1"),
+            stderr.contains("task_kind=plan")
+                && stderr.contains("private_apps=1")
+                && stderr.contains("blocked_apps=1")
+                && stderr.contains("blocked_regions=1"),
             "{stderr}"
         );
         assert!(!stderr.contains("fixture") && !stderr.contains("org.local."));

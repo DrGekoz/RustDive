@@ -2,6 +2,7 @@
 
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    path::Path,
     ptr::null_mut,
     sync::{
         Arc,
@@ -123,7 +124,7 @@ fn open_process(pid: u32) -> Option<OwnedHandle> {
     (!handle.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(handle) })
 }
 
-fn process_name(process: &OwnedHandle) -> Option<String> {
+fn process_image(process: &OwnedHandle) -> Option<String> {
     let mut buffer = vec![0u16; 1024];
     let mut len = buffer.len() as u32;
     let ok = unsafe {
@@ -132,8 +133,33 @@ fn process_name(process: &OwnedHandle) -> Option<String> {
     if ok == 0 || len == 0 {
         return None;
     }
-    let full_path = String::from_utf16(&buffer[..len as usize]).ok()?;
-    executable_basename(&full_path)
+    String::from_utf16(buffer.get(..len as usize)?).ok()
+}
+
+fn process_name(process: &OwnedHandle) -> Option<String> {
+    executable_basename(&process_image(process)?)
+}
+
+fn focus_app(hwnd: HWND) -> Option<String> {
+    let pid = process_id(hwnd)?;
+    let process = open_process(pid)?;
+    let image = process_image(&process)?;
+    // Explicit focus and GX shortcut selection use this qualified identity.
+    // Observation and the native input guard keep their normal basename.
+    let app = super::launcher::opera_gx_window_identity(Path::new(&image))
+        .or_else(|| executable_basename(&image))?;
+    (process_id(hwnd) == Some(pid)).then_some(app)
+}
+
+pub(super) fn is_foreground_opera_gx(id: &str) -> bool {
+    let Some(hwnd) = parse_hwnd_id(id).map(|id| id as HWND) else {
+        return false;
+    };
+    (unsafe { GetForegroundWindow() } == hwnd)
+        && visible(hwnd)
+        // Only focus_app's version-verified GX branch returns a full path.
+        && focus_app(hwnd).is_some_and(|app| win32_plan::opera_gx_install_identity(&app).is_some())
+        && (unsafe { GetForegroundWindow() } == hwnd)
 }
 
 #[link(name = "kernel32")]
@@ -637,10 +663,7 @@ fn enumerate_visible_windows() -> Result<Vec<FocusCandidate>, DesktopError> {
             if title.is_empty() {
                 return 1;
             }
-            let app = process_id(hwnd)
-                .and_then(open_process)
-                .as_ref()
-                .and_then(process_name);
+            let app = focus_app(hwnd);
             let class = window_class(hwnd);
             let out = &mut *(data as *mut Vec<FocusCandidate>);
             out.push(FocusCandidate {

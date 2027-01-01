@@ -40,6 +40,13 @@ pub(crate) use input::{is_own_input, take_overlay_press};
 pub(crate) use launcher::{Apartment, Launcher, ResolvedLaunch};
 use win32_plan::text::{self, Editor, TextTarget, TextUnit};
 
+/// The version-resource probe reads the image; keep it off the owner worker.
+pub(crate) async fn is_foreground_opera_gx(id: String) -> Result<bool, DesktopError> {
+    tokio::task::spawn_blocking(move || focus::is_foreground_opera_gx(&id))
+        .await
+        .map_err(|error| DesktopError::Backend(error.to_string()))
+}
+
 pub(crate) const PIXEL_PROOF: PCWSTR = w!("DeskDive.PixelProof");
 pub(crate) const WGC_DISPLAYS: PCWSTR = w!("DeskDive.WgcDisplays");
 pub(crate) const PILL_PROPERTY: PCWSTR = w!("DeskDive.Pill");

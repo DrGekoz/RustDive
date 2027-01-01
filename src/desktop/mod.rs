@@ -47,6 +47,8 @@ pub use semantic::{EntryEvidence, EntryReason, EntrySource, EntryState, Semantic
 pub use viewport::{CoordinateSpace, ObservationViewport, ViewId, ViewRegion};
 #[cfg(target_os = "windows")]
 pub use win32::Win32Desktop;
+#[cfg(any(windows, test))]
+use win32_plan as gx_focus_plan;
 /// Per-driver ledger of exact press-time strokes, including modifier changes.
 /// Release and rollback run in reverse order and retain every failed up edge.
 pub use win32_plan::Keys as PressedKeys;

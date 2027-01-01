@@ -14,5 +14,6 @@
 - Added an opt-in Win32 hardware check that verifies two independently painted frames through one capture session bound to an owned window. It does not enable continuous capture in the product.
 - Added an explicit-pipe mode to the draft benchmark and published the independently checked pass counts and missing diagnostic identifiers.
 - Defined the 100 real-application acceptance cases and added an evidence gate that refuses timed results until every case is accepted. Added a Windows input-desktop capability check; it is not a task run.
+- Added Windows Opera GX launch and focus identity checks and Edge-equivalent native browser shortcuts. The separate GX parity plan tracks the same scenarios without changing the 100-task release gate.
 
 For releases before the fork, see [DeskDive upstream](https://github.com/lymvista/DeskDive/releases).

@@ -76,3 +76,22 @@ py -3 -I -B tools/rustdive_desktop_gate.py --results acceptance.json --timings t
 ```
 
 The first command can report `acceptance_complete: true`, which permits beginning the timed reruns. The second requires exactly the accepted IDs with separate, later evidence and timings; exit 0 requires `timings_verified: true`. With no records the gate reports all 100 cases as unrun and exits 1. Invalid records exit 2. The manual GitHub Actions desktop-host preflight is an environment diagnostic only; a standard Windows Server runner is not Windows 11 acceptance evidence.
+
+## Opera GX browser parity
+
+Use a disposable Windows desktop, Opera GX installed from the vendor, a fresh browser profile, and offline documents or a loopback test site. Clipboard cases need an isolated clipboard; never run them in a normal user session. Verify foreground ownership before native input. An unowned or ambiguous foreground window blocks the test.
+
+```powershell
+py -3 -I -B tools/rustdive_opera_gx_parity.py --plan
+py -3 -I -B tools/rustdive_opera_gx_parity.py --results gx-results.json --evidence-root C:/scratch/gx-evidence
+```
+
+The plan derives each starting state, action and independent witness from the canonical Edge cases. Record `GX-081` through `GX-090` separately: find, zoom, back, save local HTML, print to local PDF, second tab, copy link, view source, reset a form, select and copy text. Use the native route and save independent application evidence, not just a successful action reply.
+
+Results have `schema: rustdive-opera-gx-results-v1`, `parity_sha256` from the gate's report, a nonempty `environment`, and an `acceptance` array. Each accepted row uses `app: Opera GX Internet Browser`, its four-part executable version, `real_desktop: true`, the normal route/outcome/independent check/time fields, and two or more separate hashed evidence files. Refusal rows keep their reason. A plain run reports all missing cases as unrun and exits 1. This checklist never changes the release denominator, grants input, or turns hosted Edge receipts into GX evidence.
+
+The manual `rustdive-desktop-preflight.yml` workflow accepts `browser=opera-gx` and `scenario=back`, `tabs`, `form`, or `zoom` (one run per scenario). It checks owned foreground and a fresh profile before any input, and uploads separate redacted execution and witness records. The zoom pilot checks measured page scale and viewport width before and after the native shortcut, then proves restoration. It reports a browser zoom indicator only if the owned accessibility tree exposes one; a scale receipt alone does not satisfy both parts of the corpus check. The pilot IDs are diagnostic receipts, not acceptance rows. Select `browser=edge` for the corresponding Edge run.
+
+The separate `draft` scenario needs a checkout containing the literal draft staging CLI (`draft --for-staging --json`, pull request #4). It runs the CLI against a deterministic loopback peer, then stages exactly the approved test line in a disposable browser field through native MCP. The page checks that no Enter, submit, or reset occurred. On a build without the staging CLI, the action phase refuses before launching the browser. This is a browser-field check, not a terminal integration or release-corpus row. Find does not have a runnable acceptance harness yet; entering a word without an independent match and highlight receipt would not pass.
+
+The `source` scenario checks RD-088/GX-088 with one native Ctrl+U. The opt-in witness only reads a fresh runner-owned, loopback-only browser. It requires the exact fixture page to remain open and the separate native source tab to visibly render a unique comment absent from the normal page. The witness does not navigate or inject input. Do not reuse a live browser profile or treat this hosted pilot as release-corpus acceptance.
