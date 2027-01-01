@@ -343,6 +343,24 @@ def run(args, root, report):
     native = focus.Native()
     focus.api(native.u, 'SetThreadDpiAwarenessContext', C.c_void_p, (C.c_void_p,))(C.c_void_p(-4))
     Fixture, Mcp = focus.child_classes()
+    # Only the exact standalone child for this disposable test gets this flag.
+    # Read a bounded stderr stream and retain fixed diagnostic tokens only.
+    class DiagnosticMcp(Mcp):
+        def read_err(self):
+            pattern = re.compile(rb'rd_owned_text_stop:(owner_before_uia|live_uia|native_preflight|'
+                                 rb'missing_pinned_uia_editor|matching_editor|owner_before_send|'
+                                 rb'freshness_window|native_keyboard)\r?\n')
+            try:
+                for _ in range(512):
+                    line = self.proc.stderr.readline(4096)
+                    if not line:
+                        return
+                    match = pattern.fullmatch(line)
+                    if match and 'native_text_stop_stage' not in report:
+                        report['native_text_stop_stage'] = match[1].decode('ascii')
+            except (OSError, ValueError):
+                return
+
     nonce = secrets.token_hex(16)
     with ExitStack() as processes:
         report['stage'] = 'owned_window_setup'
@@ -364,7 +382,8 @@ def run(args, root, report):
                 time.sleep(.025)
         focus.require(native.is_foreground(source) and native.exact(target), 'source_foreground_unavailable', blocked=True)
         report['stage'] = 'native_window_activation'
-        client = Mcp(processes, [str(args.exe), 'mcp', '--headless', '--standalone', '--config', str(config), '--log', 'warn'], env)
+        client = DiagnosticMcp(processes, [str(args.exe), 'mcp', '--headless', '--standalone',
+                                    '--config', str(config), '--log', 'warn'], dict(env, RUSTDIVE_DIAG_OWNED_TEXT='1'))
         view = focus.observe(client, source)
         focus.require(native.is_foreground(source) and native.exact(target), 'lost_source_before_activation', blocked=True)
         grant = source_proc.command(source, 'grant', pid=client.proc.pid)

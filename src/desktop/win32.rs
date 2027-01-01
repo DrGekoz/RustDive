@@ -57,6 +57,19 @@ pub(crate) static VISIBILITY_HOOK: Mutex<Option<HideHook>> = Mutex::new(None);
 // Back-to-back VK_PACKET bursts drop or repeat characters in Win11 Notepad; 5 ms still fails, 10 ms holds, 15 ms adds margin.
 const TEXT_CHAR_GAP: std::time::Duration = std::time::Duration::from_millis(15);
 
+// Diagnostic branch only: fixed failure stages, never content or identity.
+fn owned_text_diag(stage: &'static str) -> impl FnOnce(&DesktopError) {
+    move |_| {
+        if cfg!(debug_assertions)
+            && std::env::var_os("RUSTDIVE_DIAG_OWNED_TEXT").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+        {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr().lock(), "rd_owned_text_stop:{stage}");
+        }
+    }
+}
+
 tokio::task_local! {
     static ADMIT_EDITOR: AdmissionProbe;
     pub(crate) static TEXT_STEP: StepRef;
@@ -878,13 +891,24 @@ impl Driver for Win32Desktop {
             if index > 0 {
                 tokio::time::sleep(TEXT_CHAR_GAP).await;
             }
-            edge.check()?;
-            let element =
-                focus::live_element(self.semantics.as_deref(), &editor, &mut session).await?;
+            edge.check()
+                .inspect_err(owned_text_diag("owner_before_uia"))?;
+            let element = focus::live_element(self.semantics.as_deref(), &editor, &mut session)
+                .await
+                .inspect_err(owned_text_diag("live_uia"))?;
             let checked = Instant::now();
-            edge.preflight().await?;
-            focus::check_editor(&mut editor, &window, element.as_ref())?;
-            edge.check()?;
+            edge.preflight()
+                .await
+                .inspect_err(owned_text_diag("native_preflight"))?;
+            let editor_stage = if element.is_none() && editor.runtime_id.is_some() {
+                "missing_pinned_uia_editor"
+            } else {
+                "matching_editor"
+            };
+            focus::check_editor(&mut editor, &window, element.as_ref())
+                .inspect_err(owned_text_diag(editor_stage))?;
+            edge.check()
+                .inspect_err(owned_text_diag("owner_before_send"))?;
             let scalar = match (unit, editor.target) {
                 (TextUnit::Scalar(ch), _) => ch,
                 (TextUnit::LineBreak, TextTarget::NativeMultiline) => '\r',
@@ -903,10 +927,10 @@ impl Driver for Win32Desktop {
                 (TextUnit::LineBreak, _) => return Err(unavailable()),
             };
             if checked.elapsed() > std::time::Duration::from_millis(8) {
-                return Err(unavailable());
+                return Err(unavailable()).inspect_err(owned_text_diag("freshness_window"));
             }
             edge.dispatched();
-            input::type_char(scalar)?;
+            input::type_char(scalar).inspect_err(owned_text_diag("native_keyboard"))?;
         }
         Ok(())
     }
