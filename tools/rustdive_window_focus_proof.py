@@ -125,6 +125,24 @@ def ambiguity_refused(meta, packet, a, b):
     } == {(a.title, a.hwnd), (b.title, b.hwnd)}
 
 
+def marker_reply_evidence(meta, packet):
+    status = meta.get('status')
+    if status not in ('executed', 'applied_unverified', 'verified', 'failed', 'nack', 'planned', 'reviewing'):
+        status = 'unrecognized'
+    timing = meta.get('timings')
+    elapsed = timing.get('execution_ms') if isinstance(timing, dict) else None
+    verdict = meta.get('verdict')
+    error, retryable = packet.get('isError'), meta.get('retryable')
+    return {
+        'status': status,
+        'is_error': error if type(error) is bool else None,
+        'has_execution_timing': type(elapsed) is int and elapsed >= 0,
+        'retryable': retryable if type(retryable) is bool else None,
+        'verdict': next((word for word in ('confirmed', 'contradicted', 'uncertain')
+                         if isinstance(verdict, dict) and set(verdict) == {word}), None),
+    }
+
+
 def snapshot_fields(packet, window, sample):
     require(window.matches_packet(packet, 'snapshot') and type(packet.get('sample')) is int
             and packet['sample'] == sample, 'snapshot_identity_mismatch')
@@ -501,9 +519,11 @@ def drive(args, root, report, children):
     sent_ns = time.perf_counter_ns()
     try:
         meta, packet = client.tool('desktop_act', args_key, allow_refusal=True)
+        checks['rustdive_marker_reply'] = marker_reply_evidence(meta, packet)
         checks['rustdive_marker_executed'] = packet.get('isError') is False and meta.get('status') == 'executed'
     except (OSError, RuntimeError, queue.Empty, ValueError):
         # An absent/failed acknowledgement is not proof that no key was sent.
+        checks['rustdive_marker_reply'] = {'status': 'rpc_unavailable'}
         checks['rustdive_marker_executed'] = False
     client.close()  # settle the sender before the bounded no-duplicates window
 

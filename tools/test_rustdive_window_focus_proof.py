@@ -109,6 +109,23 @@ class EvidenceTests(unittest.TestCase):
         wrong = reason.replace(hex(self.b.hwnd), hex(self.a.hwnd))
         self.assertFalse(proof.ambiguity_refused(dict(good, reason=wrong), failure, self.a, self.b))
 
+    def test_marker_ack_diagnostic_preserves_only_typed_receipt_fields(self):
+        packet = {'isError': False, 'content': [{'type': 'text', 'text': 'not evidence'}]}
+        good = {'status': 'applied_unverified', 'timings': {'execution_ms': 0},
+                'retryable': False, 'reason': 'private text'}
+        self.assertEqual(proof.marker_reply_evidence(good, packet), {
+            'status': 'applied_unverified', 'is_error': False, 'has_execution_timing': True,
+            'retryable': False, 'verdict': None,
+        })
+        malformed = dict(good, status=['private text'], timings={'execution_ms': True},
+                         retryable='false', verdict={'unexpected': 'private text'})
+        self.assertEqual(proof.marker_reply_evidence(malformed, {'isError': 0}), {
+            'status': 'unrecognized', 'is_error': None, 'has_execution_timing': False,
+            'retryable': None, 'verdict': None,
+        })
+        verified = {'status': 'verified', 'verdict': {'confirmed': 'private text'}}
+        self.assertEqual(proof.marker_reply_evidence(verified, packet)['verdict'], 'confirmed')
+
 
 if __name__ == '__main__':
     unittest.main()
