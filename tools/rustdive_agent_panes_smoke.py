@@ -136,6 +136,21 @@ def accepted(meta, packet):
             and receipt['is_error'] is False and receipt['has_execution_timing'])
 
 
+def client_click_receipt(meta, packet):
+    return meta.get('status') == 'executed' and focus.marker_receipt_valid(meta, packet)
+
+
+def native_click_witness(before, after, hwnd):
+    earlier = {r['hwnd']: r for r in before}
+    later = {r['hwnd']: r for r in after}
+    if not (len(earlier) == len(before) == len(after) == len(later) == 4
+            and earlier.keys() == later.keys() and hwnd in earlier):
+        return False
+    return all(later[h]['clicks'] == row['clicks'] + (h == hwnd)
+               and all(later[h][key] == row[key] for key in ('chars', 'enters', 'value'))
+               for h, row in earlier.items())
+
+
 class FixtureHost:
     """This adapter accepts only the nonce-bound test HWND/PID it launched."""
     def __init__(self, native, client, child, target, report):
@@ -195,12 +210,21 @@ class FixtureHost:
         focus.require(0 <= nx <= 1 and 0 <= ny <= 1, 'native_cell_outside_observation')
         self.clicks += 1
         self.report['click_attempts'] = self.clicks
+        baseline = list(self.rows)
         args = {'envelope': envelope, 'action': {'click': {'target': {'point': {'x':nx, 'y':ny}},
-                                                           'button':'left', 'count':1}}, 'return_observation': False}
+                                                           'button':'left', 'count':1}},
+                'post_action': 'client_managed', 'return_observation': False}
         meta, packet = self.client.tool('desktop_act', args, allow_refusal=True)
         self.report['click_reply'] = focus.marker_reply_evidence(meta, packet)
-        focus.require(accepted(meta, packet), 'native_cell_click_receipt_unconfirmed')
-        focus.require(self.inspect().focused_editor == cell.key, 'native_click_did_not_focus_cell')
+        # Only the owned receiving editor can witness exact delivery; generic
+        # pixel changes are not evidence for which pane got the click.
+        received = self.inspect()
+        witnessed = native_click_witness(baseline, self.rows, int(cell.key))
+        focused = same_grid(actual.grid, received.grid) and received.focused_editor == cell.key
+        self.report.update(click_receiver_exact_once=witnessed, click_focused_exact_child=focused)
+        focus.require(client_click_receipt(meta, packet), 'native_cell_click_receipt_unconfirmed')
+        focus.require(witnessed, 'native_cell_click_receiver_unconfirmed')
+        focus.require(focused, 'native_click_did_not_focus_cell')
         if self.flip_on_click:
             focus.require(self.target.matches_packet(self.recv('flip'), 'flipped'), 'negative_focus_control_failed')
 

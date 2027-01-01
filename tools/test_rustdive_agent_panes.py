@@ -154,3 +154,31 @@ class StageTests(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, 'dispatch_not_verified'):
             stage_reviewed(host, host.current, 'agent 3', (2, 2), 'reviewed draft')
         self.assertEqual(len(host.events), 2)
+
+
+class NativeClickWitnessTests(unittest.TestCase):
+    def test_only_one_click_on_the_requested_native_child_counts(self):
+        from rustdive_agent_panes_smoke import native_click_witness
+
+        before = [dict(hwnd=i, clicks=0, chars=0, enters=0, value='') for i in (4, 1, 3, 2)]
+        def changed(hwnd, **changes):
+            return [dict(row, **changes) if row['hwnd'] == hwnd else dict(row) for row in before]
+
+        self.assertTrue(native_click_witness(before, changed(3, clicks=1)[::-1], 3))
+        for rows in (before, changed(2, clicks=1), changed(3, clicks=2),
+                     changed(3, clicks=1, chars=1, value='x'),
+                     changed(3, clicks=1, enters=1), changed(3, clicks=1)[:-1],
+                     [*changed(3, clicks=1), changed(3, clicks=1)[0]]):
+            with self.subTest(rows=rows):
+                self.assertFalse(native_click_witness(before, rows, 3))
+
+    def test_client_managed_click_requires_exact_complete_dispatch(self):
+        from rustdive_agent_panes_smoke import client_click_receipt
+
+        good = {'status': 'executed', 'timings': {'execution_ms': 0}}
+        self.assertTrue(client_click_receipt(good, {'isError': False}))
+        for meta in (dict(good, status='applied_unverified', retryable=False, reason='No confirmed target change'),
+                     dict(good, executed=False), dict(good, status='nack'),
+                     dict(good, observation_error='protection_changed')):
+            self.assertFalse(client_click_receipt(meta, {'isError': False}))
+        self.assertFalse(client_click_receipt(good, {'isError': True}))
