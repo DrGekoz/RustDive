@@ -504,8 +504,114 @@ pub fn installed_browser(name: &str, roots: impl IntoIterator<Item = PathBuf>) -
         .find(|path| path.is_file())
 }
 
+pub(crate) fn opera_gx_alias(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "opera gx" | "opera-gx" | "operagx" | "opera gx.exe" | "opera-gx.exe" | "operagx.exe"
+    )
+}
+
+fn opera_version(value: &str) -> Option<[u32; 4]> {
+    let mut parts = value.split('.');
+    let mut version = [0; 4];
+    for number in &mut version {
+        let part = parts.next()?;
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        *number = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(version)
+}
+
+/// A canonical GX image path can be either the entry point or its versioned
+/// copy. Keep its installation root so a different GX install cannot verify it.
+/// This is a layout check only: callers producing identity must also verify
+/// the executable's VersionInfo (never a window title or shared basename).
+pub(crate) fn opera_gx_install_identity(path: &str) -> Option<String> {
+    let AppTarget::Executable(path) = app_target(path).ok()? else {
+        return None;
+    };
+    let (dir, exe) = path.rsplit_once(['\\', '/'])?;
+    if !exe.eq_ignore_ascii_case("opera.exe") {
+        return None;
+    }
+    let (parent, leaf) = dir.rsplit_once(['\\', '/'])?;
+    let install = if opera_version(leaf).is_some() {
+        parent
+    } else {
+        dir
+    };
+    if !install
+        .rsplit(['\\', '/'])
+        .next()?
+        .eq_ignore_ascii_case("Opera GX")
+    {
+        return None;
+    }
+    Some(format!("{}\\opera.exe", install.replace('/', "\\")))
+}
+
+#[cfg(any(windows, test))]
+fn find_opera_gx(
+    search: &[PathBuf],
+    registered: impl FnOnce(&str) -> Option<PathBuf>,
+    roots: impl IntoIterator<Item = PathBuf>,
+    verify: impl Fn(&std::path::Path) -> bool,
+) -> Option<PathBuf> {
+    let verified = |path: PathBuf| {
+        if !path.is_file() {
+            return None;
+        }
+        let path = path.canonicalize().ok()?;
+        let name = path.file_name()?.to_str()?;
+        (name.eq_ignore_ascii_case("opera.exe") && verify(&path)).then_some(path)
+    };
+    search
+        .iter()
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| verified(dir.join("opera.exe")))
+        .or_else(|| {
+            registered("opera.exe")
+                .filter(|path| path.is_absolute())
+                .and_then(verified)
+        })
+        .or_else(|| {
+            roots
+                .into_iter()
+                .filter(|root| root.is_absolute())
+                .find_map(|root| {
+                    for install in [
+                        root.join("Opera GX"),
+                        root.join("Programs").join("Opera GX"),
+                    ] {
+                        if let Some(path) = verified(install.join("opera.exe")) {
+                            return Some(path);
+                        }
+                        let Ok(entries) = std::fs::read_dir(install) else {
+                            continue;
+                        };
+                        let mut versions: Vec<_> = entries
+                            .filter_map(Result::ok)
+                            .filter_map(|entry| {
+                                Some((opera_version(entry.file_name().to_str()?)?, entry.path()))
+                            })
+                            .collect();
+                        versions.sort_unstable_by(|a, b| b.cmp(a));
+                        if let Some(path) = versions
+                            .into_iter()
+                            .find_map(|(_, dir)| verified(dir.join("opera.exe")))
+                        {
+                            return Some(path);
+                        }
+                    }
+                    None
+                })
+        })
+}
+
 fn executable_name(name: &str) -> Option<String> {
-    if name.contains('\\') {
+    if name.contains('\\') || opera_gx_alias(name) {
         None
     } else if let Some((exe, _)) = browser(name) {
         Some(exe.to_owned())
@@ -537,6 +643,7 @@ pub(super) async fn resolve_executable(
     target: AppTarget<'_>,
     search: &[PathBuf],
     registered: impl FnOnce(&str) -> Option<PathBuf> + Send + 'static,
+    verify_opera_gx: impl Fn(&std::path::Path) -> bool + Send + 'static,
 ) -> Result<Option<PathBuf>, DesktopError> {
     // PATH entries and links may cross slow volumes. Only discovery can
     // outlive cancelled admission. The worker never dispatches a launch.
@@ -559,6 +666,9 @@ pub(super) async fn resolve_executable(
                 .into_iter()
                 .filter_map(std::env::var_os)
                 .map(PathBuf::from);
+                if opera_gx_alias(&name) {
+                    return Ok(find_opera_gx(&search, registered, roots, verify_opera_gx));
+                }
                 let file = executable(&name, &search, registered)
                     .or_else(|| installed_browser(&name, roots));
                 canonical(file)
@@ -577,7 +687,15 @@ pub fn pick_launch_window<'a>(
     target: &str,
 ) -> Result<FocusMatch<'a>, DesktopError> {
     let exe = match app_target(target)? {
-        AppTarget::Executable(path) => executable_basename(path),
+        AppTarget::Executable(path) => {
+            if let Some(wanted) = opera_gx_install_identity(path) {
+                return Ok(pick_opera_gx_windows(windows, Some(&wanted)));
+            }
+            executable_basename(path)
+        }
+        AppTarget::Name(name) if opera_gx_alias(name) => {
+            return Ok(pick_opera_gx_windows(windows, None));
+        }
         AppTarget::Name(name) => executable_name(name),
     };
     let Some(exe) = exe else {
@@ -593,6 +711,28 @@ pub fn pick_launch_window<'a>(
         })
         .collect();
     Ok(FocusMatch::from_candidates(matches))
+}
+
+/// Match only the qualified Win32 owner identity, then leave the usual exact
+/// HWND activation and ambiguity checks in charge of dispatch.
+pub(crate) fn pick_opera_gx_windows<'a>(
+    windows: &'a [FocusCandidate],
+    wanted: Option<&str>,
+) -> FocusMatch<'a> {
+    FocusMatch::from_candidates(
+        windows
+            .iter()
+            .filter(|window| {
+                window
+                    .app
+                    .as_deref()
+                    .and_then(opera_gx_install_identity)
+                    .is_some_and(|app| {
+                        wanted.is_none_or(|wanted| wanted.eq_ignore_ascii_case(&app))
+                    })
+            })
+            .collect(),
+    )
 }
 
 /// A Start entry has no inferred executable. Without a unique registered
@@ -639,7 +779,7 @@ pub fn resolve_start_app<'a>(
     apps: &'a [StartApp],
 ) -> Result<Option<&'a str>, DesktopError> {
     let needle = target.trim().to_lowercase();
-    if needle.is_empty() {
+    if needle.is_empty() || opera_gx_alias(&needle) {
         return Ok(None);
     }
     let wanted_browser = browser(&needle);
@@ -701,12 +841,17 @@ mod tests {
         let takeover = CancellationToken::new();
         let cancel = takeover.clone();
         let admission = tokio::spawn(async move {
-            let lookup = resolve_executable(AppTarget::Name("Viewer"), &[], move |exe| {
-                assert_eq!(exe, "Viewer.exe");
-                entered.send(()).unwrap();
-                let _ = blocked.recv_timeout(std::time::Duration::from_secs(2));
-                None
-            });
+            let lookup = resolve_executable(
+                AppTarget::Name("Viewer"),
+                &[],
+                move |exe| {
+                    assert_eq!(exe, "Viewer.exe");
+                    entered.send(()).unwrap();
+                    let _ = blocked.recv_timeout(std::time::Duration::from_secs(2));
+                    None
+                },
+                |_| panic!("unrelated app must not check GX identity"),
+            );
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => Err(DesktopError::Cancelled),
@@ -1128,6 +1273,124 @@ mod tests {
             Some(app.clone())
         });
         assert_eq!(registered, Some(app));
+    }
+
+    #[test]
+    fn opera_gx_resolver_rejects_shared_names_and_selects_verified_version_numerically() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("Programs").join("Opera GX");
+        let file = |path: PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, []).unwrap();
+            path.canonicalize().unwrap()
+        };
+        let regular = file(dir.path().join("Opera").join("opera.exe"));
+        let root_exe = file(install.join("opera.exe"));
+        let launcher = file(install.join("launcher.exe"));
+        let old = file(install.join("127.0.5778.9").join("opera.exe"));
+        let current = file(install.join("127.0.5778.41").join("opera.exe"));
+        file(install.join("128.0.0.0").join("opera.exe"));
+        let unversioned = file(install.join("latest").join("opera.exe"));
+        let roots = [dir.path().to_owned()];
+        let search = [regular.parent().unwrap().to_owned()];
+        let verify = |path: &std::path::Path| {
+            [
+                old.as_path(),
+                current.as_path(),
+                unversioned.as_path(),
+                launcher.as_path(),
+            ]
+            .contains(&path)
+        };
+        assert_eq!(
+            find_opera_gx(&search, |_| Some(launcher.clone()), roots.clone(), verify),
+            Some(current.clone())
+        );
+        assert_eq!(
+            find_opera_gx(&search, |_| Some(regular.clone()), roots.clone(), |_| false),
+            None
+        );
+        assert_eq!(
+            find_opera_gx(
+                &search,
+                |exe| {
+                    assert_eq!(exe, "opera.exe");
+                    Some(current.clone())
+                },
+                [],
+                verify
+            ),
+            Some(current)
+        );
+        assert_eq!(
+            find_opera_gx(&[], |_| None, roots, |path| path == root_exe.as_path()),
+            Some(root_exe)
+        );
+    }
+
+    #[test]
+    fn opera_gx_focus_and_reconciliation_require_qualified_native_owners() {
+        let candidate = |id: &str, title: &str, app: Option<&str>| FocusCandidate {
+            id: id.into(),
+            title: title.into(),
+            app: app.map(str::to_owned),
+            class: Some("Chrome_WidgetWin_1".into()),
+        };
+        let regular = candidate("0x10", "Opera GX", Some("opera.exe"));
+        let spoof = candidate("0x11", "Draft — Opera GX", Some("Code.exe"));
+        let gx_path = r"C:\Users\Example\AppData\Local\Programs\Opera GX\127.0.5778.41\opera.exe";
+        let gx = candidate("0x12", "Draft", Some(gx_path));
+        let other = candidate("0x13", "Second install", Some(r"D:\Opera GX\opera.exe"));
+        let windows = [regular, spoof, gx, other];
+        let focus = super::super::focus::pick_focus_window;
+        for alias in ["Opera GX", "oPeRaGx", "opera-gx", "operagx.exe"] {
+            assert_eq!(focus(&windows[..2], alias), FocusMatch::None);
+            assert_eq!(focus(&windows[..3], alias), FocusMatch::Unique(&windows[2]));
+            assert!(matches!(focus(&windows, alias), FocusMatch::Ambiguous(m) if m.len() == 2));
+            assert!(executable(alias, &[], |_| panic!("shared App Paths fallback")).is_none());
+            assert!(
+                resolve_start_app(
+                    alias,
+                    &[StartApp {
+                        name: alias.into(),
+                        id: alias.into(),
+                    }]
+                )
+                .unwrap()
+                .is_none()
+            );
+        }
+        assert_eq!(focus(&windows, "0x10"), FocusMatch::Unique(&windows[0]));
+        assert_eq!(
+            focus(&windows, "Draft — Opera GX"),
+            FocusMatch::Unique(&windows[1])
+        );
+        assert!(crate::desktop::matches_app(
+            crate::desktop::EntryPlatform::Windows,
+            "opera.exe",
+            gx_path
+        ));
+        let root = opera_gx_install_identity(gx_path).unwrap();
+        assert_eq!(
+            pick_launch_window(&windows[..2], &root).unwrap(),
+            FocusMatch::None
+        );
+        assert_eq!(
+            pick_launch_window(&windows, &root).unwrap(),
+            FocusMatch::Unique(&windows[2])
+        );
+        assert_eq!(
+            pick_launch_window(&windows, "opera.exe").unwrap(),
+            FocusMatch::Unique(&windows[0])
+        );
+        for wrong in [
+            r"C:\Opera\opera.exe",
+            r"C:\Opera GX Clone\opera.exe",
+            r"C:\Opera GX\latest\opera.exe",
+            r"C:\Opera GX\launcher.exe",
+        ] {
+            assert_eq!(opera_gx_install_identity(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

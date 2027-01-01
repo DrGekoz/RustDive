@@ -31,8 +31,8 @@ use windows_sys::Win32::UI::{
 use super::{
     DesktopError,
     win32_plan::{
-        AppTarget, StartApp, app_target, resolve_executable, resolve_start_app, shell_worker,
-        start_path, web_url,
+        AppTarget, StartApp, app_target, opera_gx_alias, opera_gx_install_identity,
+        resolve_executable, resolve_start_app, shell_worker, start_path, web_url,
     },
 };
 use crate::{
@@ -65,12 +65,19 @@ impl ResolvedLaunch {
         let AppTarget::Executable(path) = app_target(path)? else {
             return Err(invalid());
         };
-        let identity = Path::new(path)
+        let basename = Path::new(path)
             .file_name()
             .and_then(OsStr::to_str)
             .ok_or_else(invalid)?;
+        let identity = if opera_gx_install_identity(path).is_some() {
+            opera_gx_window_identity(Path::new(path)).ok_or_else(|| {
+                DesktopError::Unavailable("Cannot verify Opera GX executable identity".into())
+            })?
+        } else {
+            basename.into()
+        };
         Ok(Self {
-            identity: identity.to_owned(),
+            identity,
             destination: Destination::File(path.into()),
         })
     }
@@ -111,7 +118,11 @@ fn protocol_handler(scheme: &str) -> Option<String> {
         return None;
     }
     let path = path.get(..len as usize)?.strip_suffix(&[0])?;
-    String::from_utf16(path).ok()
+    let path = String::from_utf16(path).ok()?;
+    if opera_gx_install_identity(&path).is_some() {
+        return opera_gx_window_identity(&Path::new(&path).canonicalize().ok()?);
+    }
+    Some(path)
 }
 
 impl Launcher {
@@ -152,7 +163,29 @@ impl Launcher {
 
     pub(crate) async fn resolve(&self, target: &str) -> Result<ResolvedLaunch, DesktopError> {
         let request = app_target(target)?;
-        let file = resolve_executable(request, &self.search, app_path).await?;
+        let wants_gx = matches!(request, AppTarget::Name(name) if opera_gx_alias(name));
+        let file = resolve_executable(
+            request,
+            &self.search,
+            move |exe| {
+                app_path(exe, |path| {
+                    !wants_gx || {
+                        path.canonicalize()
+                            .ok()
+                            .as_deref()
+                            .and_then(opera_gx_window_identity)
+                            .is_some()
+                    }
+                })
+            },
+            |path| opera_gx_window_identity(path).is_some(),
+        )
+        .await?;
+        if wants_gx && file.is_none() {
+            return Err(DesktopError::Unavailable(format!(
+                "Cannot resolve application {target:?} to an Opera GX executable"
+            )));
+        }
         // A bare Copilot request can also name a packaged app or Edge
         // shortcut even when a standalone executable is installed.
         let start = if let AppTarget::Name(name) = request
@@ -164,6 +197,11 @@ impl Launcher {
             None
         };
         match (file, start) {
+            (Some(path), None) if wants_gx || gx_install(&path).is_some() => {
+                tokio::task::spawn_blocking(move || ResolvedLaunch::file(path))
+                    .await
+                    .map_err(|error| DesktopError::Backend(error.to_string()))?
+            }
             (Some(path), None) => ResolvedLaunch::file(path),
             (None, Some(id)) => Ok(ResolvedLaunch {
                 identity: id.to_owned(),
@@ -183,7 +221,22 @@ impl Launcher {
         cancel: CancellationToken,
     ) -> Result<DispatchDisposition, DesktopError> {
         let destination = resolved.destination.clone();
-        shell_worker(cancel, move |ready| shell_execute(destination, ready)).await
+        let gx = opera_gx_install_identity(&resolved.identity);
+        shell_worker(cancel, move |ready| {
+            if let Some(identity) = gx.as_deref()
+                && let Destination::File(path) = &destination
+                && !path
+                    .canonicalize()
+                    .ok()
+                    .as_deref()
+                    .and_then(opera_gx_window_identity)
+                    .is_some_and(|live| live.eq_ignore_ascii_case(identity))
+            {
+                return Err(io::Error::other("Opera GX executable identity changed"));
+            }
+            shell_execute(destination, ready)
+        })
+        .await
     }
 
     pub(super) async fn launch(&self, target: &str) -> Result<(), DesktopError> {
@@ -290,7 +343,97 @@ fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
 }
 
-fn app_path(exe: &str) -> Option<PathBuf> {
+fn gx_install(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    opera_gx_install_identity(text.strip_prefix(r"\\?\").unwrap_or(text))
+}
+
+/// Identify the real window-owning executable, not an AppsFolder shortcut,
+/// arbitrary launcher, or the `opera.exe` shared by the two Opera editions.
+pub(super) fn opera_gx_window_identity(path: &Path) -> Option<String> {
+    let identity = gx_install(path)?;
+    let path = wide(path);
+    let size = unsafe { GetFileVersionInfoSizeW(path.as_ptr(), null_mut()) };
+    if size == 0 || size > 1024 * 1024 {
+        return None;
+    }
+    // Keep the buffer aligned for the VERSIONINFO and UTF-16 string views.
+    let mut data = vec![0u32; (size as usize).div_ceil(size_of::<u32>())];
+    if unsafe { GetFileVersionInfoW(path.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let translations = version_value(&data, r"\VarFileInfo\Translation", 1)?;
+    for language in translations.chunks_exact(2) {
+        let prefix = format!(r"\StringFileInfo\{:04x}{:04x}\", language[0], language[1]);
+        let field = |name| {
+            let value = version_value(&data, &format!("{prefix}{name}"), size_of::<u16>())?;
+            String::from_utf16(value.strip_suffix(&[0])?).ok()
+        };
+        if is_gx_product(
+            field("CompanyName").as_deref(),
+            field("ProductName").as_deref(),
+            field("InternalName").as_deref(),
+        ) {
+            return Some(identity);
+        }
+    }
+    None
+}
+
+fn is_gx_product(
+    company: Option<&str>,
+    product: Option<&str>,
+    internal_name: Option<&str>,
+) -> bool {
+    company == Some("Opera Software")
+        && product == Some("Opera GX Internet Browser")
+        && internal_name == Some("Opera GX")
+}
+
+// VerQueryValue returns a borrowed view into `data`; byte counts are used
+// for Translation, character counts for strings. Reject malformed views.
+fn version_value<'a>(data: &'a [u32], key: &str, unit: usize) -> Option<&'a [u16]> {
+    let mut value = null_mut();
+    let mut len = 0;
+    if unsafe {
+        VerQueryValueW(
+            data.as_ptr().cast(),
+            wide(key).as_ptr(),
+            &mut value,
+            &mut len,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let bytes = (len as usize).checked_mul(unit)?;
+    let address = value as usize;
+    let start = data.as_ptr() as usize;
+    let offset = address.checked_sub(start)?;
+    if bytes == 0
+        || bytes % 2 != 0
+        || address % 2 != 0
+        || offset.checked_add(bytes)? > size_of_val(data)
+    {
+        return None;
+    }
+    // SAFETY: Checked the aligned nonempty range lies inside the live buffer.
+    Some(unsafe { std::slice::from_raw_parts(value.cast(), bytes / 2) })
+}
+
+#[link(name = "version")]
+unsafe extern "system" {
+    fn GetFileVersionInfoSizeW(path: *const u16, handle: *mut u32) -> u32;
+    fn GetFileVersionInfoW(path: *const u16, handle: u32, size: u32, data: *mut c_void) -> i32;
+    fn VerQueryValueW(
+        block: *const c_void,
+        key: *const u16,
+        value: *mut *mut c_void,
+        size: *mut u32,
+    ) -> i32;
+}
+
+fn app_path(exe: &str, accepts: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     const HKCU: isize = -2147483647;
     const HKLM: isize = -2147483646;
     // RegGetValue expands REG_EXPAND_SZ unless RRF_NOEXPAND is set.
@@ -316,6 +459,7 @@ fn app_path(exe: &str) -> Option<PathBuf> {
             && let Ok(raw) = String::from_utf16(&value[..bytes as usize / 2])
             && let Ok(AppTarget::Executable(path)) = app_target(raw.trim_end_matches('\0'))
             && Path::new(path).is_file()
+            && accepts(Path::new(path))
         {
             return Some(path.into());
         }
@@ -461,6 +605,53 @@ mod tests {
         assert!(
             matches!(console.destination, Destination::Start(id) if id == start_path(&console.identity))
         );
+    }
+
+    #[test]
+    fn gx_version_metadata_rejects_generic_opera_and_unreadable_binaries() {
+        assert!(is_gx_product(
+            Some("Opera Software"),
+            Some("Opera GX Internet Browser"),
+            Some("Opera GX"),
+        ));
+        assert!(!is_gx_product(
+            Some("Opera Software"),
+            Some("Opera Internet Browser"),
+            Some("Opera"),
+        ));
+        assert!(!is_gx_product(
+            None,
+            Some("Opera GX Internet Browser"),
+            Some("Opera GX")
+        ));
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("Opera GX");
+        std::fs::create_dir(&root).unwrap();
+        let impostor = root.join("opera.exe");
+        std::fs::write(&impostor, []).unwrap();
+        assert_eq!(opera_gx_window_identity(&impostor), None);
+        assert!(matches!(
+            ResolvedLaunch::file(impostor),
+            Err(DesktopError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an installed version of Opera GX; does not launch it"]
+    async fn installed_opera_gx_resolves_without_dispatch() {
+        let launcher = Launcher::discover();
+        let launch = launcher.resolve("Opera GX").await.unwrap();
+        assert_eq!(launch.registered_id(), None);
+        let Destination::File(path) = launch.destination else {
+            panic!("GX must resolve to a literal executable");
+        };
+        let canonical = path.canonicalize().unwrap();
+        assert!(canonical.is_file());
+        assert_eq!(
+            gx_install(&canonical).as_deref(),
+            Some(launch.identity.as_str())
+        );
+        assert_eq!(opera_gx_window_identity(&canonical), Some(launch.identity));
     }
 
     #[tokio::test]

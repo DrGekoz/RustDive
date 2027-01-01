@@ -76,3 +76,16 @@ py -3 -I -B tools/rustdive_desktop_gate.py --results acceptance.json --timings t
 ```
 
 The first command can report `acceptance_complete: true`, which permits beginning the timed reruns. The second requires exactly the accepted IDs with separate, later evidence and timings; exit 0 requires `timings_verified: true`. With no records the gate reports all 100 cases as unrun and exits 1. Invalid records exit 2. The manual GitHub Actions desktop-host preflight is an environment diagnostic only; a standard Windows Server runner is not Windows 11 acceptance evidence.
+
+## Opera GX browser parity
+
+Use a disposable Windows desktop, Opera GX installed from the vendor, a fresh browser profile, and offline documents or a loopback test site. Clipboard cases need an isolated clipboard; never run them in a normal user session. Verify foreground ownership before native input. An unowned or ambiguous foreground window blocks the test.
+
+```powershell
+py -3 -I -B tools/rustdive_opera_gx_parity.py --plan
+py -3 -I -B tools/rustdive_opera_gx_parity.py --results gx-results.json --evidence-root C:/scratch/gx-evidence
+```
+
+The plan derives each starting state, action and independent witness from the canonical Edge cases. Record `GX-081` through `GX-090` separately: find, zoom, back, save local HTML, print to local PDF, second tab, copy link, view source, reset a form, select and copy text. Use the native route and save independent application evidence, not just a successful action reply.
+
+Results have `schema: rustdive-opera-gx-results-v1`, `parity_sha256` from the gate's report, a nonempty `environment`, and an `acceptance` array. Each accepted row uses `app: Opera GX Internet Browser`, its four-part executable version, `real_desktop: true`, the normal route/outcome/independent check/time fields, and two or more separate hashed evidence files. Refusal rows keep their reason. A plain run reports all missing cases as unrun and exits 1. This checklist never changes the release denominator, grants input, or turns hosted Edge receipts into GX evidence.

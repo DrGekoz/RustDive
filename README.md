@@ -50,6 +50,12 @@ The optional fallback reads an absolute `RUSTDIVE_CUA_DRIVER` path and a loopbac
 
 The Windows orb keeps the editor and Stop within reach. Ordinary speech and reply previews use the click-through annotation canvas; editor, policy and confirmation surfaces remain inherited controls. Windows hardware takeover, double-Escape and sensitive-boundary behavior come from DeskDive; see [upstream architecture](docs/architecture.md).
 
+## Opera GX alongside Edge
+
+On Windows, use `Opera GX` when naming the browser to RustDive. The native launcher and focus route distinguish GX from ordinary Opera even though both use `opera.exe`. The same browser shortcuts as Edge are available in the active GX window: next/previous tab, select all, reload, back, forward, and find. This does not make GX the default browser or change the native-first/CUA fallback rules.
+
+The [Opera GX parity checklist](tools/README.md#opera-gx-browser-parity) mirrors the Edge scenarios without counting them toward the 100-task release gate. The independent hosted Edge results do not certify Opera GX.
+
 ## Text-only drafting
 
 ```powershell
