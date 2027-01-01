@@ -102,6 +102,23 @@ class BrowserResolverTests(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, 'new_browser_profile_required'):
             POLICY['browser_command']('opera-gx', path, scratch, args[-1])
 
+    def test_cleanup_removes_readonly_owned_files_but_leaves_evidence(self):
+        root = self.local_appdata / 'pilot'
+        file = self.executable(root / 'work' / 'profile' / 'browser-data')
+        file.chmod(0o444)
+        record = root / 'witness.json'
+        record.write_text('{}', encoding='utf-8')
+        POLICY['remove_owned_work'](root)
+        self.assertFalse((root / 'work').exists())
+        self.assertEqual(record.read_text(encoding='utf-8'), '{}')
+
+    def test_cleanup_rejects_non_directory_work(self):
+        root = self.local_appdata / 'pilot'
+        self.executable(root / 'work')
+        with self.assertRaisesRegex(Refusal, 'disposable_work_identity_changed'):
+            POLICY['remove_owned_work'](root)
+        self.assertTrue((root / 'work').is_file())
+
 
 class PilotCaseTests(unittest.TestCase):
     def test_cli_defaults_and_output_case_identity_even_when_host_is_refused(self):

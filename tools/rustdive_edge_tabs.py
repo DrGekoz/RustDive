@@ -18,7 +18,6 @@ import platform
 import re
 import runpy
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -459,7 +458,7 @@ def run_tabs(args, work, env, system, executable, token, initial, pages, executi
                 cleaned = True
         execution['owned_tree_cleanup_confirmed'] = cleaned
         if cleaned:
-            shutil.rmtree(work)
+            PILOT_BROWSER['remove_owned_work'](root)
         elif failure is None:
             raise Refusal('owned_tree_cleanup_unconfirmed')
 

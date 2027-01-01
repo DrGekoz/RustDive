@@ -3,7 +3,10 @@ import ctypes as C
 from ctypes import wintypes as W
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
+import time
 from urllib.parse import urlsplit
 
 
@@ -206,3 +209,33 @@ def owned_profile_ready(proc, executable, profile, browser, read_image=process_i
         return False
     require(marker.resolve(strict=True) == marker, 'gx_profile_escapes_disposable_root')
     return True
+
+
+def remove_owned_work(root):
+    """Remove only the pilot-created work tree after the owned process exits."""
+    work = root / 'work'
+    require(root.is_absolute() and root.resolve(strict=True) == root and
+            work.resolve(strict=True) == work and work.is_dir(), 'disposable_work_identity_changed')
+
+    def fix_readonly(operation, failed_path, error):
+        path = Path(failed_path)
+        if not isinstance(error[1], PermissionError) or not path.is_relative_to(work):
+            raise error[1]
+        info = path.lstat()
+        attrs = getattr(info, 'st_file_attributes', 0)
+        if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or
+                attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT or not attrs & stat.FILE_ATTRIBUTE_READONLY):
+            raise error[1]
+        path.chmod(info.st_mode | stat.S_IWRITE)
+        operation(path)
+
+    # A closed Chromium child can still have a handle draining on Windows.
+    # Never waive the cleanup requirement or broaden deletion beyond work.
+    for delay in (.15, .35, .7, 1.4, None):
+        try:
+            shutil.rmtree(work, onerror=fix_readonly)
+            return
+        except PermissionError as exc:
+            if delay is None:
+                raise Refusal('owned_work_cleanup_denied_' + str(getattr(exc, 'winerror', 0))) from None
+            time.sleep(delay)

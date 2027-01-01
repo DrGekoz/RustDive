@@ -20,7 +20,6 @@ from queue import Empty
 import re
 import runpy
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -286,7 +285,7 @@ def run(args, root, execution, observations, servers):
                 cleaned = True
         execution['owned_tree_cleanup_confirmed'] = cleaned
         if cleaned:
-            shutil.rmtree(work)
+            PILOT_BROWSER['remove_owned_work'](root)
         elif error is None:
             raise Refusal('owned_tree_cleanup_unconfirmed')
 

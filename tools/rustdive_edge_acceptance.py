@@ -18,7 +18,6 @@ import os
 from pathlib import Path
 import runpy
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -365,7 +364,7 @@ def run(args, execution, observations, root, children):
                 cleanup_ok = True
         execution['owned_tree_cleanup_confirmed'] = cleanup_ok
         if cleanup_ok:
-            shutil.rmtree(work)
+            PILOT_BROWSER['remove_owned_work'](root)
         elif failure is None:
             raise Refusal('owned_process_tree_cleanup_unconfirmed_profile_retained')
 
