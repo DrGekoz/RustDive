@@ -1,0 +1,1407 @@
+diff --git a/ui-tui/src/__tests__/rustDiveDraft.test.tsx b/ui-tui/src/__tests__/rustDiveDraft.test.tsx
+new file mode 100644
+index 0000000000..8df40246ba
+--- /dev/null
++++ b/ui-tui/src/__tests__/rustDiveDraft.test.tsx
+@@ -0,0 +1,366 @@
++import { EventEmitter } from 'node:events'
++import { PassThrough } from 'node:stream'
++
++import { AlternateScreen, renderSync, useInput, useStdin } from '@hermes/ink'
++import { canonicalRequest, canonicalResult } from '@hermes/shared/gateway-canonical'
++import { JsonRpcRequestChannel } from '@hermes/shared/json-rpc-channel'
++import React, { useLayoutEffect, useState } from 'react'
++import { describe, expect, it, vi } from 'vitest'
++
++import {
++  bindRustDiveTerminal, createRustDiveDraft, markRustDiveFinal, noteRustDiveFrame, rustDiveFinalRow,
++  rustDiveInstruction, rustDiveLiteral, type RustDivePin, type RustDiveState, rustDiveWireParams
++} from '../app/rustDiveDraft.js'
++import { wrapRustDivePreview } from '../app/useRustDiveDraft.js'
++import { RustDiveDraftControls } from '../components/rustDiveDraftControls.js'
++import type { GatewayClient } from '../gatewayClient.js'
++import { completionRequestForInput } from '../hooks/useCompletion.js'
++import { DARK_THEME } from '../theme.js'
++import type { Msg } from '../types.js'
++
++const pin: RustDivePin = {
++  sid: 'canonical-chat', storedSid: 'stored-chat', epoch: '3', generation: 8, view: 4,
++  composer: 5, input: 2, lease: {}, columns: 80, rows: 24
++}
++const final: Msg = { role: 'assistant', text: 'The final user-visible reply.' }
++const receipt = {
++  status: 'complete' as const, outcome: 'completed', text: final.text, execution_epoch: pin.epoch,
++  execution_generation: pin.generation, reasoning: 'private',
++  persisted_turn: { complete: true, final_assistant_row_id: 19, row_ids: [18, 19], submission_id: 'native-id' }
++}
++const result = { ok: true, submitted: false, draft: 'Review  this exact text: $(literal)' }
++
++function model() {
++  let now = 0
++  let state: RustDiveState | null = null
++  let currentPin: RustDivePin | null = pin
++  const row = markRustDiveFinal(final, pin, receipt, 'native-id', final.text)!
++  let projection = [row]
++  let resolve!: (result: unknown) => void
++  const prepare = vi.fn(() => new Promise<unknown>(done => { resolve = done }))
++  const submit = vi.fn<(text: string, pinned: RustDivePin, authorize: () => boolean) => void>()
++  const show = vi.fn((next: RustDiveState | null) => { state = next })
++  const reader = vi.fn((p: RustDivePin) => rustDiveFinalRow(projection, p))
++  const draft = createRustDiveDraft({
++    pin: () => currentPin, finalRow: reader, prepare, submit, show, now: () => now,
++    preview: wrapWithPin
++  })
++  return {
++    ...draft, prepare, submit, show, reader,
++    current: () => state!, changePin: (p: RustDivePin | null) => { currentPin = p },
++    replaceProjection: (rows: Msg[]) => { projection = rows },
++    elapse: (ms: number) => { now += ms },
++    answer: (value: unknown = result) => resolve(value)
++  }
++}
++
++const wrapWithPin = (text: string, p: RustDivePin) => wrapRustDivePreview(text, p.columns, p.rows)
++
++describe('RustDive draft contract', () => {
++  it('does not read context until the draft click, then sends the literal once on the distinct review click', async () => {
++    const h = model()
++    h.arm('Turn this into a checklist.')
++    const armed = h.current()
++    expect(h.reader).not.toHaveBeenCalled()
++    expect(h.prepare).not.toHaveBeenCalled()
++    const pending = h.click(armed)
++    expect(h.prepare).toHaveBeenCalledExactlyOnceWith({
++      session_id: pin.sid, context: final.text, instruction: 'Turn this into a checklist.'
++    }, pin, expect.any(Function))
++    h.answer()
++    await pending
++    expect(h.current()).toMatchObject({ phase: 'review', draft: result.draft, lines: [result.draft] })
++    await h.click(armed)
++    expect(h.submit).not.toHaveBeenCalled()
++    const review = h.current()
++    await h.click(review)
++    await h.click(review)
++    expect(h.submit).toHaveBeenCalledExactlyOnceWith(result.draft, pin, expect.any(Function))
++    h.dispose()
++  })
++
++  it.each(['cancel', 'blur/refocus', 'rekey', 'same-id reattach', 'edit then erase', 'expire', 'new transcript'])(
++    'discards an in-flight result after %s', async failure => {
++      const h = model()
++      const emitter = new EventEmitter()
++      const stop = bindRustDiveTerminal(emitter, h.cancel, () => {})
++      h.arm('Draft a question.')
++      const pending = h.click(h.current())
++      const preparing = h.current()
++      if (failure === 'cancel') { h.cancel() }
++      if (failure === 'blur/refocus') { emitter.emit('terminalblur'); emitter.emit('terminalfocus') }
++      if (failure === 'rekey') { h.changePin({ ...pin, sid: 'other' }) }
++      if (failure === 'same-id reattach') { h.changePin({ ...pin, view: pin.view + 1 }) }
++      if (failure === 'edit then erase') { h.changePin({ ...pin, composer: pin.composer + 2 }) }
++      if (failure === 'expire') { h.elapse(15_000) }
++      if (failure === 'new transcript') { h.replaceProjection([{ ...final }]) }
++      h.answer()
++      await pending
++      await h.click(preparing)
++      expect(h.current()).toBeNull()
++      expect(h.prepare).toHaveBeenCalledTimes(1)
++      expect(h.submit).not.toHaveBeenCalled()
++      stop()
++      h.dispose()
++    }
++  )
++
++  it('refuses an occupied or disconnected composer at confirm time, even before a re-render', async () => {
++    const h = model()
++    h.arm('Try this.')
++    const pending = h.click(h.current())
++    h.answer()
++    await pending
++    const review = h.current()
++    expect(review.phase).toBe('review')
++    h.changePin(null)
++    await h.click(review)
++    expect(h.current()).toBeNull()
++    expect(h.submit).not.toHaveBeenCalled()
++    h.dispose()
++  })
++
++  it.each(['focused', 'blurred', 'rekeyed'])('rechecks a %s pane at pinned wire serialization', async state => {
++    const h = model()
++    h.arm('Draft it.')
++    const pending = h.click(h.current())
++    h.answer()
++    await pending
++    await h.click(h.current())
++    const [text, target, authorize] = h.submit.mock.calls[0]!
++    const { params } = canonicalRequest('prompt.submit', rustDiveWireParams({
++      session_id: target.sid, text, submission_id: 'local-click-id', attachments: null
++    }, authorize))
++    if (state === 'blurred') { h.cancel() }
++    if (state === 'rekeyed') { h.changePin({ ...pin, epoch: '44' }) }
++    if (state === 'focused') {
++      expect(JSON.parse(JSON.stringify({ ...params, surface: 'tui' }))).toEqual({
++        session_id: pin.sid, text: result.draft, input_id: 'local-click-id', surface: 'tui', attachments: null
++      })
++    }
++    expect(() => JSON.stringify(params)).toThrow('RustDive approval expired')
++    h.dispose()
++  })
++
++  it('does not pick an interim, a hydrated row, the result of a different submitter, or an older final', () => {
++    const row = markRustDiveFinal(final, pin, receipt, 'native-id', final.text)!
++    expect(rustDiveFinalRow([row, { role: 'system', kind: 'trail', text: '' }], pin)).toBe(row)
++    expect(rustDiveFinalRow([row, { ...final }], pin)).toBeNull()
++    expect(rustDiveFinalRow([row, { role: 'user', text: 'new request' }], pin)).toBeNull()
++    expect(rustDiveFinalRow([row], { ...pin, generation: pin.generation + 1 })).toBeNull()
++    expect(markRustDiveFinal(final, pin, receipt, 'other-id', final.text)).toBeNull()
++    expect(markRustDiveFinal(final, pin, { ...receipt, partial: true }, 'native-id', final.text)).toBeNull()
++    expect(markRustDiveFinal(final, pin, receipt, 'native-id', 'The whole reply did not fit this final row.')).toBeNull()
++  })
++
++  it.each(['é'.repeat(24 * 1024 + 1), '\ud800', '[visible label](https://example.test/hidden)'])(
++    'does not pass unprojectable or oversized final context to prepare', async context => {
++      const h = model()
++      const message: Msg = { role: 'assistant', text: context }
++      const row = markRustDiveFinal(message, pin, { ...receipt, text: context }, 'native-id', context)!
++      h.replaceProjection([row])
++      h.arm('Draft it.')
++      await h.click(h.current())
++      expect(h.prepare).not.toHaveBeenCalled()
++      expect(h.submit).not.toHaveBeenCalled()
++      h.dispose()
++    }
++  )
++
++  it('does not render provider-controlled refusal reasons', async () => {
++    const h = model()
++    h.arm('Draft it.')
++    const pending = h.click(h.current())
++    h.answer({ ok: false, reason: '\x1b[2J private diagnostic' })
++    await pending
++    expect(h.show).toHaveBeenLastCalledWith(null, 'RustDive could not prepare a draft that fits this pane.')
++    expect(h.submit).not.toHaveBeenCalled()
++    h.dispose()
++  })
++
++  it('does not leak an arming instruction through autocomplete and enforces UTF-8 and literal bounds', () => {
++    expect(completionRequestForInput('/rustdive-draft sensitive instruction')).toBeNull()
++    expect(rustDiveInstruction('/rustdive-draft   Summarize.  ')).toBe('Summarize.')
++    expect(rustDiveInstruction('/rustdive-draft ' + 'é'.repeat(256))).not.toBeNull()
++    expect(rustDiveInstruction('/rustdive-draft ' + 'é'.repeat(257))).toBeNull()
++    expect(rustDiveLiteral({ ...result, draft: 'x'.repeat(1024) })).not.toBeNull()
++    for (const draft of ['x'.repeat(1025), 'é', '/exit', '!test', '@guide', ' leading', 'trailing ', 'a\nb', 'a\x1b[31mb', 'a\u2028b', '\ud800', 'show @file:private']) {
++      expect(rustDiveLiteral({ ...result, draft })).toBeNull()
++    }
++    expect(rustDiveLiteral({ ...result, submitted: true })).toBeNull()
++    expect(wrapRustDivePreview('é'.repeat(40) + '  exact text', 44, 24)?.join('')).toBe('é'.repeat(40) + '  exact text')
++    expect(wrapRustDivePreview('x'.repeat(1024), 44, 16)).toBeNull()
++  })
++})
++
++// Disposable Ink streams; these tests drive Ink's real parser, mouse hit-testing, focus
++// events and frame hook. Eligibility and the plugin/submission transport are fixture inputs.
++class ReadableTerminal extends EventEmitter {
++  isTTY = true
++  isRaw = false
++  readableLength = 0
++  chunks: string[] = []
++  ref() {}
++  unref() {}
++  setEncoding() {}
++  setRawMode(value: boolean) { this.isRaw = value }
++  read() {
++    const chunk = this.chunks.shift() ?? null
++    this.readableLength = this.chunks.length
++    return chunk
++  }
++  send(data: string) {
++    this.chunks.push(data)
++    this.readableLength = this.chunks.length
++    this.emit('readable')
++  }
++}
++
++function mountInk() {
++  const stdin = new ReadableTerminal()
++  const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: pin.columns, rows: pin.rows })
++  const stderr = new PassThrough()
++  let output = ''
++  stdout.on('data', data => { output += String(data) })
++  stderr.resume()
++  const prepare = vi.fn(async () => result)
++  const submit = vi.fn()
++  const keyboard = vi.fn()
++  let arm!: () => void
++  let shown: string | undefined
++  function Harness() {
++    const [state, set] = useState<RustDiveState | null>(null)
++    const [notice, setNotice] = useState('')
++    const [draft] = useState(() => createRustDiveDraft({
++      pin: () => pin, finalRow: () => final, prepare, submit, preview: wrapWithPin,
++      show: (value, msg) => { shown = msg; set(value); setNotice(msg ?? '') }
++    }))
++    const { inputEmitter } = useStdin()
++    useInput(keyboard)
++    useLayoutEffect(() => {
++      arm = () => draft.arm('Condense it.')
++      const unbind = bindRustDiveTerminal(inputEmitter, draft.cancel, () => {})
++      return () => { unbind(); draft.dispose() }
++    }, [draft, inputEmitter])
++    return <AlternateScreen mouseTracking="all"><RustDiveDraftControls theme={DARK_THEME} controls={{
++      state, notice, click: picked => void draft.click(picked), cancel: () => draft.cancel('Cancelled.')
++    }} /></AlternateScreen>
++  }
++  // AlternateScreen registers its active instance using process.stdout.
++  // Redirect that lookup only during this synchronous disposable mount.
++  const stdoutLookup = vi.spyOn(process, 'stdout', 'get').mockReturnValue(stdout as unknown as typeof process.stdout)
++  const ink = (() => {
++    try {
++      return renderSync(<Harness />, {
++        stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
++        stderr: stderr as unknown as NodeJS.WriteStream, onFrame: noteRustDiveFrame, patchConsole: false, exitOnCtrlC: false
++      })
++    } finally { stdoutLookup.mockRestore() }
++  })()
++  // SGR coordinates are 1-based. The panel fills origin; the send label is
++  // after Cancel (8 columns) and its left margin (15) on the third row.
++  const mouse = (col: number, row: number, release = false) => `\x1b[<0;${col};${row}${release ? 'm' : 'M'}`
++  const click = (col: number, row: number) => stdin.send(mouse(col, row) + mouse(col, row, true))
++  // Ink skips over blank cells via CUF; preserve those visual spaces when
++  // checking the label/draft, rather than searching the encoded diff bytes.
++  const seen = (text: string) => vi.waitFor(() => expect(output
++    .replace(/\x1b\[(\d*)C/g, (_, n: string) => ' '.repeat(Number(n) || 1))
++    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')).toContain(text))
++  return { arm, ink, stdin, keyboard, submit, prepare, click, mouse, seen, notice: () => shown }
++}
++
++it('routes only distinct real Ink press/release gestures, never bare release or the draft click, to submission', async () => {
++  const h = mountInk()
++  try {
++    h.arm()
++    await h.seen('[Draft in this pane]')
++    h.click(2, 1)
++    await h.seen(result.draft)
++    await h.seen('[Send this draft]')
++    expect(h.prepare).toHaveBeenCalledExactlyOnceWith({ session_id: pin.sid, context: final.text, instruction: 'Condense it.' }, pin, expect.any(Function))
++    h.stdin.send(h.mouse(25, 3, true))
++    expect(h.submit).not.toHaveBeenCalled()
++    h.click(25, 3)
++    expect(h.submit).toHaveBeenCalledExactlyOnceWith(result.draft, pin, expect.any(Function))
++  } finally { h.ink.unmount() }
++})
++
++it.each(['keyboard', 'blur', 'cancel'])('does not send a visible preview after %s, even if a stale click follows', async reason => {
++  const h = mountInk()
++  try {
++    h.arm()
++    await h.seen('[Draft in this pane]')
++    h.click(2, 1)
++    await h.seen(result.draft)
++    if (reason === 'keyboard') {
++      h.stdin.send('\r\x1b[200~paste\x1b[201~\r' + h.mouse(25, 3) + h.mouse(25, 3, true))
++      expect(h.keyboard).toHaveBeenCalled()
++      await h.seen('cancelled by keyboard')
++    } else if (reason === 'blur') {
++      h.stdin.send('\x1b[O\x1b[I' + h.mouse(25, 3) + h.mouse(25, 3, true))
++      await h.seen('terminal lost focus')
++    } else {
++      h.click(2, 3)
++      // The frame is a diff: reused cells need not be emitted again.
++      await vi.waitFor(() => expect(h.notice()).toBe('Cancelled.'))
++      h.click(25, 3)
++    }
++    expect(h.prepare).toHaveBeenCalledTimes(1)
++    expect(h.submit).not.toHaveBeenCalled()
++  } finally { h.ink.unmount() }
++})
++
++it('sends the confirmed literal with explicit null attachments on the canonical wire', async () => {
++  vi.stubEnv('HERMES_TUI_RUSTDIVE_DRAFT', '1')
++  try {
++    vi.resetModules() // The opt-in is read once at module load.
++    const [{ submitRustDiveOnce }, { patchUiState, resetUiState }, { resetBubbleLedger }] = await Promise.all([
++      import('../app/submissionCore.js'), import('../app/uiStore.js'), import('../app/pendingBubbles.js')
++    ])
++    const channel = new JsonRpcRequestChannel()
++    const send = vi.fn<(frame: string) => void>()
++    channel.attach({ send })
++    try {
++      patchUiState({ sid: pin.sid, storedSid: pin.storedSid, gatewayConnected: true, info: {
++        stored_session_id: pin.storedSid, execution_epoch: pin.epoch, execution_generation: pin.generation, running: false
++      } })
++      let settled: Promise<unknown> | undefined
++      const gw = {
++        isCanonical: true, attached: true, clarifyBatch: false,
++        requestRustDive<T>(method: string, params: Record<string, unknown>, timeout: number,
++          lease: object, authorize: () => boolean): Promise<T> {
++          expect(lease).toBe(pin.lease)
++          const request = canonicalRequest(method, rustDiveWireParams(params, authorize))
++          const reply = channel.request<T>(request.method, request.params, timeout)
++            .then(value => canonicalResult(method, value, request.params) as T)
++          settled = reply
++          return reply
++        }
++      } satisfies Pick<GatewayClient, 'isCanonical' | 'attached' | 'clarifyBatch' | 'requestRustDive'>
++      const authorize = vi.fn(() => true)
++      const sys = vi.fn()
++      submitRustDiveOnce(result.draft, pin, authorize, {
++        gw: gw as unknown as GatewayClient, appendMessage: vi.fn(), setLastUserMsg: vi.fn(), sys
++      })
++
++      expect(send).toHaveBeenCalledTimes(1)
++      expect(authorize).toHaveBeenCalledTimes(1)
++      const frame = JSON.parse(send.mock.calls[0]![0])
++      // The pinned owner refuses [] and an absent key permits legacy staged-image pickup.
++      expect(frame).toEqual({ jsonrpc: '2.0', id: expect.any(String), method: 'prompt.submit', params: {
++        session_id: pin.sid, text: result.draft, input_id: expect.any(String), queued: false, attachments: null
++      } })
++      channel.handleFrame(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: {
++        admission_id: 'owner-receipt', ref: { profile_id: 'local-owner', session_id: pin.sid }, status: 'queued',
++        sequence: 1, outcome: null, authority_epoch: Number(pin.epoch), execution_generation: null
++      } }))
++      await settled
++      expect(sys).not.toHaveBeenCalled()
++      expect(send).toHaveBeenCalledTimes(1)
++    } finally {
++      channel.detach(new Error('test ended'))
++      resetBubbleLedger()
++      resetUiState()
++    }
++  } finally { vi.unstubAllEnvs() }
++})
+diff --git a/ui-tui/src/app/createGatewayEventHandler.ts b/ui-tui/src/app/createGatewayEventHandler.ts
+index 1a98747ccd..e32e0ef0ea 100644
+--- a/ui-tui/src/app/createGatewayEventHandler.ts
++++ b/ui-tui/src/app/createGatewayEventHandler.ts
+@@ -60,6 +60,7 @@ import {
+ import { loadSlashCatalog, refreshSlashCatalogOnSkillsChange } from './slashCatalog.js'
+ import { reportStartupLatency } from './startupLatency.js'
+ import { markNextSubmitVoice } from './submissionCore.js'
++import { markRustDiveFinal, RUSTDIVE_ENABLED, takeRustDiveNativePrompt } from './rustDiveDraft.js'
+ import { captureDestination, isCurrentDestination } from './submissionDestination.js'
+ import { turnController } from './turnController.js'
+ import { getTurnState } from './turnStore.js'
+@@ -1898,6 +1899,19 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
+         const { finalMessages, finalText, interruptedReply, spokenText, wasInterrupted } =
+           turnController.recordMessageComplete(ev.payload ?? {})
+ 
++        // A rendered final can be used only when its admission was typed in this native
++        // composer. Background, imported, partially rendered and restored rows never qualify.
++        if (RUSTDIVE_ENABLED && gw.isCanonical && sid && ev.session_id === sid) {
++          const id = takeRustDiveNativePrompt(gw, sid)
++          const info = getUiState().info
++          const epoch = info?.execution_epoch
++          const generation = info?.execution_generation
++          if (id && !wasInterrupted && ev.payload && epoch && typeof generation === 'number') {
++            const marked = markRustDiveFinal(finalMessages.at(-1), { sid, epoch, generation }, ev.payload, id, spokenText)
++            if (marked) { finalMessages[finalMessages.length - 1] = marked }
++          }
++        }
++
+         // Ctrl+C sealed the reply before the agent stopped streaming: take the
+         // persisted partial so the screen shows what state.db (and the next
+         // request) holds.
+diff --git a/ui-tui/src/app/interfaces.ts b/ui-tui/src/app/interfaces.ts
+index bfb22bdc3c..ee530b05bd 100644
+--- a/ui-tui/src/app/interfaces.ts
++++ b/ui-tui/src/app/interfaces.ts
+@@ -23,6 +23,7 @@ import type { ApprovalReq, ClarifyReq, ConfirmReq, DetailsMode, Msg, PanelSectio
+ 
+ import type { RewindSubmission } from './backtrackStore.js'
+ import type { SubmissionDestination } from './submissionDestination.js'
++import type { RustDiveControls } from './useRustDiveDraft.js'
+ 
+ export interface StateSetter<T> {
+   (value: SetStateAction<T>): void
+@@ -465,6 +466,8 @@ export interface ComposerActions {
+ 
+ export interface ComposerRefs {
+   inputGeneration: MutableRefObject<number>
++  /** Synchronous edit fence for a read-only RustDive composer preview. */
++  rustDiveComposer?: () => { generation: number; input: string; buffered: boolean }
+   deferRestoreSubmit: MutableRefObject<null | ((value: string) => boolean)>
+   historyDraftRef: MutableRefObject<string>
+   historyRef: MutableRefObject<string[]>
+@@ -693,6 +696,7 @@ export interface AppLayoutComposerProps {
+   pasteHint: null | 'collapse' | 'expand'
+   queueEditIdx: null | number
+   queuedDisplay: string[]
++  rustDive?: RustDiveControls
+   submit: (value: string) => void
+   /** The next-prompt ghost to paint in the empty composer, or null. */
+   suggestion?: null | string
+diff --git a/ui-tui/src/app/rustDiveDraft.ts b/ui-tui/src/app/rustDiveDraft.ts
+new file mode 100644
+index 0000000000..49913c3b26
+--- /dev/null
++++ b/ui-tui/src/app/rustDiveDraft.ts
+@@ -0,0 +1,252 @@
++import type { EventEmitter } from 'node:events'
++
++import type { MessageCompletePayload } from '@hermes/shared/gateway-events'
++
++import type { Msg } from '../types.js'
++
++export const RUSTDIVE_ENABLED = process.env.HERMES_TUI_RUSTDIVE_DRAFT === '1'
++export const RUSTDIVE_PREPARE = 'plugin.rustdive-draft.prepare'
++export const RUSTDIVE_RPC_MS = 15_000
++const CLICK_WINDOW_MS = 30_000
++
++// Entry's Ink renderer calls this only after writing a real frame, not on the
++// React commit that registered new hitboxes. No stdout capture or terminal read.
++let writtenFrames = 0
++export const rustDiveFrame = () => writtenFrames
++export function noteRustDiveFrame(event: { phases?: { writeBytes?: number; backpressure?: boolean } }): void {
++  if (event.phases && (event.phases.writeBytes ?? 0) > 0 && event.phases.backpressure === false) { writtenFrames++ }
++}
++
++export function rustDiveWireParams(params: Record<string, unknown>, authorize: () => boolean): Record<string, unknown> {
++  let serialized = false
++  return {
++    ...params,
++    // The pinned adapter shallow-copies these params, adds native surface/input_id,
++    // and serializes them synchronously at socket.send. This hook is never on the wire.
++    toJSON(this: Record<string, unknown>) {
++      if (serialized || !authorize()) { throw new Error('RustDive approval expired') }
++      serialized = true
++      const { toJSON: _guard, ...wire } = this
++      return wire
++    }
++  }
++}
++
++export const isRustDiveCommand = (value: string) => /^\/rustdive-draft(?:\s|$)/i.test(value.trimStart())
++
++// Buffer.from would silently replace lone UTF-16 surrogates. Never repair the wire text.
++const utf8 = (value: string, max: number) =>
++  value.length > 0 && value.length <= max && !/\p{Cs}/u.test(value) && Buffer.byteLength(value, 'utf8') <= max
++
++export function rustDiveInstruction(command: string): string | null {
++  if (!isRustDiveCommand(command)) { return null }
++  const instruction = command.trimStart().slice('/rustdive-draft'.length).trim()
++  return utf8(instruction, 512) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(instruction) ? instruction : null
++}
++
++export function rustDiveLiteral(result: unknown): string | null {
++  if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true ||
++      !('submitted' in result) || result.submitted !== false || !('draft' in result)) {
++    return null
++  }
++  const { draft } = result
++  // The owner's prompt path can expand context directives. Refuse those instead of
++  // altering the staged literal or implicitly reading files/URLs/plugin context.
++  return typeof draft === 'string' && draft.length > 0 && draft.length <= 1024 && draft === draft.trim() &&
++    !/^[/!@]/.test(draft) && !/[^ -~]/.test(draft) &&
++    !/@(?:(?:diff|staged)\b|[A-Za-z][A-Za-z0-9_-]*:)/.test(draft) ? draft : null
++}
++
++export type RustDiveTurn = Readonly<{ sid: string; epoch: string; generation: number }>
++export type RustDivePin = RustDiveTurn & Readonly<{
++  lease: object
++  storedSid: string
++  view: number
++  composer: number
++  input: number
++  columns: number
++  rows: number
++}>
++
++export const sameRustDiveTurn = (a: RustDiveTurn, b: RustDiveTurn) =>
++  a.sid === b.sid && a.epoch === b.epoch && a.generation === b.generation
++
++const samePin = (a: RustDivePin, b: RustDivePin | null) => b !== null && sameRustDiveTurn(a, b) &&
++  a.lease === b.lease && a.storedSid === b.storedSid && a.view === b.view && a.composer === b.composer &&
++  a.input === b.input && a.columns === b.columns && a.rows === b.rows
++
++// Mark a row already produced by the canonical TUI display path, not an assistant-shaped
++// row read from disk. No raw wire text, reasoning, tool output or transcript is retained here.
++const finalRows = new WeakMap<Msg, RustDiveTurn>()
++const nativePrompts = new WeakMap<object, { sid: string; id: string }>()
++
++export function noteRustDiveNativePrompt(viewer: object, sid: string, id: string): void {
++  if (RUSTDIVE_ENABLED) { nativePrompts.set(viewer, { sid, id }) }
++}
++
++export function takeRustDiveNativePrompt(viewer: object, sid: string): string | undefined {
++  const prompt = nativePrompts.get(viewer)
++  if (prompt?.sid !== sid) { return }
++  nativePrompts.delete(viewer)
++  return prompt.id
++}
++
++export const resetRustDiveNativePrompt = (viewer: object) => nativePrompts.delete(viewer)
++
++/** Observe Ink, not a second stdin reader. The synchronous blur fence also catches
++ * blur/refocus sequences in the same input batch before React publishes focus state. */
++export function bindRustDiveTerminal(
++  emitter: EventEmitter, cancel: (notice?: string) => void, setFocus: (focused: boolean) => void
++): () => void {
++  const onFocus = () => setFocus(true)
++  const onBlur = () => { setFocus(false); cancel('RustDive draft cancelled; terminal lost focus.') }
++  const onInput = () => cancel('RustDive draft cancelled by keyboard input.')
++  emitter.on('terminalfocus', onFocus)
++  emitter.on('terminalblur', onBlur)
++  emitter.prependListener('input', onInput)
++  return () => {
++    emitter.off('terminalfocus', onFocus)
++    emitter.off('terminalblur', onBlur)
++    emitter.off('input', onInput)
++  }
++}
++
++export function markRustDiveFinal(
++  row: Msg | undefined,
++  turn: RustDiveTurn,
++  payload: MessageCompletePayload & { outcome?: unknown; execution_epoch?: unknown; execution_generation?: unknown },
++  submissionId: string,
++  spokenText: string
++): Msg | null {
++  const receipt = payload.persisted_turn
++  if (!row || row.role !== 'assistant' || row.kind || row.thinking || row.tools?.length ||
++      !row.text || row.text !== spokenText || payload.status !== 'complete' || payload.outcome !== 'completed' ||
++      typeof payload.text !== 'string' || payload.partial || payload.paused || payload.unsaved || payload.error ||
++      payload.error_surface || payload.failure_reason || payload.warning || payload.response_reused ||
++      payload.execution_epoch !== turn.epoch || payload.execution_generation !== turn.generation ||
++      receipt?.complete !== true || receipt.submission_id !== submissionId ||
++      typeof receipt.final_assistant_row_id !== 'number' || !Number.isSafeInteger(receipt.final_assistant_row_id) ||
++      !Array.isArray(receipt.row_ids) || !receipt.row_ids.includes(receipt.final_assistant_row_id)) {
++    return null
++  }
++  // Same stamp as appendTranscriptMessage; providing it preserves the exact row object there.
++  const marked = { ...row, createdAt: row.createdAt ?? Date.now() / 1000 }
++  finalRows.set(marked, turn)
++  return marked
++}
++
++export function rustDiveFinalRow(history: readonly Msg[], pin: RustDiveTurn): Msg | null {
++  const row = history.findLast(msg => msg.role === 'user' || msg.role === 'assistant')
++  const turn = row && finalRows.get(row)
++  return row && turn && sameRustDiveTurn(turn, pin) ? row : null
++}
++
++export type RustDiveRequest = { session_id: string; context: string; instruction: string }
++type Armed = { phase: 'armed'; pin: RustDivePin; instruction: string; deadline: number }
++type Preparing = { phase: 'preparing'; pin: RustDivePin; row: Msg; deadline: number }
++type Review = { phase: 'review'; pin: RustDivePin; row: Msg; draft: string; lines: string[]; deadline: number }
++export type RustDiveState = Armed | Preparing | Review
++
++interface DraftAdapter {
++  pin: () => RustDivePin | null
++  finalRow: (pin: RustDivePin) => Msg | null
++  prepare: (params: RustDiveRequest, pin: RustDivePin, authorize: () => boolean) => Promise<unknown>
++  preview: (draft: string, pin: RustDivePin) => string[] | null
++  submit: (draft: string, pin: RustDivePin, authorize: () => boolean) => void
++  show: (state: RustDiveState | null, notice?: string) => void
++  now?: () => number
++}
++
++// Callers of click() are the Ink mouse controls. There is no staged text in the editable input,
++// pending-input journal, history, paste state, or in the ordinary Enter/submitRef path.
++export function createRustDiveDraft(adapter: DraftAdapter) {
++  let current: RustDiveState | null = null
++  let committing: Review | null = null
++  let timer: ReturnType<typeof setTimeout> | undefined
++  let revision = 0
++  const now = adapter.now ?? (() => performance.now())
++
++  const show = (state: RustDiveState | null, notice?: string) => {
++    clearTimeout(timer)
++    revision++
++    committing = null
++    current = state
++    adapter.show(state, notice)
++    if (state) {
++      timer = setTimeout(() => {
++        if (current === state) { show(null, 'RustDive draft expired.') }
++      }, Math.max(0, state.deadline - now()))
++    }
++  }
++  const cancel = (notice?: string) => {
++    revision++ // Also revoke a just-consumed click whose WebSocket write is not yet serialized.
++    if (current || committing) { show(null, notice) }
++  }
++  const validate = () => {
++    const expected = current ?? committing
++    if (!expected) { return }
++    if (now() >= expected.deadline || !samePin(expected.pin, adapter.pin()) ||
++        (expected.phase !== 'armed' && adapter.finalRow(expected.pin) !== expected.row)) {
++      cancel('RustDive draft cancelled; pane or composer changed.')
++    }
++  }
++
++  const arm = (instruction: string) => {
++    const pin = adapter.pin()
++    if (!pin) { return show(null, 'RustDive needs a focused local TUI and an empty, idle composer.') }
++    show({ phase: 'armed', pin, instruction, deadline: now() + CLICK_WINDOW_MS })
++  }
++
++  const click = async (state: RustDiveState) => {
++    // The click is for the exact rendered state object, not whichever action is current now.
++    if (current !== state) { return }
++    validate()
++    if (current !== state) { return }
++    if (state.phase === 'review') {
++      show(null)
++      committing = state
++      const consumed = revision
++      timer = setTimeout(() => {
++        if (committing === state) { cancel('RustDive draft expired.') }
++      }, Math.max(0, state.deadline - now()))
++      const authorize = () => {
++        validate()
++        if (revision !== consumed || committing !== state) { return false }
++        committing = null
++        clearTimeout(timer)
++        return true
++      }
++      try { adapter.submit(state.draft, state.pin, authorize) } catch { show(null, 'RustDive submission was not confirmed.') }
++      return
++    }
++    if (state.phase !== 'armed') { return }
++    const { pin, instruction } = state
++    const row = adapter.finalRow(pin)
++    // Only this mouse gesture reads the already-authorized display row. No history RPC or path.
++    const context = row?.text
++    // Refuse renderer-only metadata (hidden hyperlink targets, media directives and
++    // comment/think blocks) rather than guessing a plain-text projection for those rows.
++    if (!row || !context || !context.trim() || !utf8(context, 48 * 1024) ||
++        /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\]\s*\(|<!--|<\/?(?:think|thinking|reasoning|thought|reasoning_scratchpad)\b|\[\[audio_as_voice\]\]|\bMEDIA:/i.test(context)) {
++      return show(null, 'RustDive could not verify a completed final reply in this pane.')
++    }
++    const pending: Preparing = { phase: 'preparing', pin, row, deadline: now() + RUSTDIVE_RPC_MS }
++    show(pending)
++    let draft: string | null
++    try {
++      draft = rustDiveLiteral(await adapter.prepare({ session_id: pin.sid, context, instruction }, pin, () => {
++        validate()
++        return current === pending
++      }))
++    } catch {
++      draft = null // Never display a remote error, reason, or rejected result.
++    }
++    if (current !== pending) { return }
++    validate()
++    if (current !== pending) { return }
++    const lines = draft && adapter.preview(draft, pin)
++    if (!draft || !lines) { return show(null, 'RustDive could not prepare a draft that fits this pane.') }
++    show({ phase: 'review', pin, row, draft, lines, deadline: now() + CLICK_WINDOW_MS })
++  }
++  return { arm, cancel, click, validate, dispose: () => { revision++; clearTimeout(timer); current = null; committing = null } }
++}
+diff --git a/ui-tui/src/app/submissionCore.ts b/ui-tui/src/app/submissionCore.ts
+index d3f58cfc5c..bcd92985bc 100644
+--- a/ui-tui/src/app/submissionCore.ts
++++ b/ui-tui/src/app/submissionCore.ts
+@@ -1,3 +1,5 @@
++import { randomUUID } from 'node:crypto'
++
+ import type { InputDetectDropResponse, PromptSubmitResponse, SessionActivateResponse } from '@hermes/shared/gateway-types'
+ import { isUndeliveredCorrectionRefusal } from '@hermes/shared/json-rpc-channel'
+ 
+@@ -11,6 +13,7 @@ import type { Msg } from '../types.js'
+ 
+ import { takePastes } from './pasteStore.js'
+ import { markBubbleShown } from './pendingBubbles.js'
++import { noteRustDiveNativePrompt, RUSTDIVE_ENABLED, type RustDivePin } from './rustDiveDraft.js'
+ import { retireCanonicalControls } from './slash/canonicalSessionControls.js'
+ import { captureDestination, isCurrentDestination, type SubmissionDestination } from './submissionDestination.js'
+ import { turnController } from './turnController.js'
+@@ -79,19 +82,20 @@ type PendingOwner = ReturnType<typeof pendingInputOwner>
+ let userImageTurns = 0
+ 
+ function beginOwnedTurn(
+-  deps: SubmitPromptDeps,
++  deps: Pick<SubmitPromptDeps, 'appendMessage' | 'setLastUserMsg'>,
+   text: string,
+   displayOverride: string | undefined,
+   displayText: string,
+   show: boolean,
+-  images: string[] = []
++  images: string[] = [],
++  showPasteChips = true
+ ): void {
+   turnController.clearStatusTimer()
+   deps.setLastUserMsg(text)
+ 
+   if (show) {
+     const shown = displayOverride || displayText
+-    const pastes = takePastes(text)
++    const pastes = showPasteChips ? takePastes(text) : undefined
+ 
+     deps.appendMessage({
+       role: 'user',
+@@ -156,6 +160,55 @@ function submitParams(
+   }
+ }
+ 
++/** The mouse-only composer review uses the native prompt envelope and turn start. It never
++ * journals a pending draft, expands text/attachments, or hands it to a retry or queue callback. */
++export function submitRustDiveOnce(
++  text: string, pin: RustDivePin, authorize: () => boolean,
++  deps: Pick<SubmitPromptDeps, 'appendMessage' | 'gw' | 'setLastUserMsg' | 'sys'>
++): void {
++  const { gw, sys } = deps
++  const ui = getUiState()
++  if (!RUSTDIVE_ENABLED || !gw.isCanonical || !gw.attached || ui.gatewayConnected !== true || ui.busy ||
++      ui.sid !== pin.sid || ui.storedSid !== pin.storedSid || ui.info?.execution_epoch !== pin.epoch ||
++      ui.info.execution_generation !== pin.generation) { return }
++
++  const destination = captureDestination()
++  const inputId = randomUUID()
++  const active = () => isCurrentDestination(destination) && getUiState().storedSid === pin.storedSid &&
++    getUiState().info?.execution_epoch === pin.epoch
++  let authorized = false
++  // The owner rejects [] but accepts null. Keep the key present to bypass legacy staged files.
++  const request = gw.requestRustDive<PromptSubmitResponse>('prompt.submit', {
++    ...submitParams(pin.sid, undefined, text, [], false, gw.clarifyBatch),
++    submission_id: inputId, queued: false, attachments: null
++  }, 15_000, pin.lease, () => {
++    if (!active() || !authorize()) { return false }
++    authorized = true
++    markBubbleShown(inputId)
++    noteRustDiveNativePrompt(gw, pin.sid, inputId)
++    beginOwnedTurn(deps, text, text, text, true, [], false)
++    return true
++  })
++  const unconfirmed = () => {
++    if (active()) {
++      if (!authorized) { return sys('RustDive draft was not submitted.') }
++      const live = getUiState()
++      if (live.info?.execution_generation === pin.generation && live.info.running === false) {
++        patchUiState({ busy: false, status: 'ready' })
++      }
++      sys('RustDive submission was not confirmed. Check this session before submitting again.')
++    }
++  }
++  void request.then(result => {
++    if ((result?.input_id ?? result?.admission_id) !== inputId || result?.target_session_id !== pin.sid ||
++        !['started', 'queued', 'terminal'].includes(result.status ?? '')) {
++      unconfirmed()
++      return
++    }
++    markSubmitPersisted(pin.storedSid, result)
++  }, unconfirmed)
++}
++
+ /** A correction the owner confirmed it never delivered becomes the next prompt: the same row and
+  *  submission_id, admitted durably behind any running turn. Kept as a control it would be refused
+  *  again on every retry, since the generation it names is over (#141511). */
+diff --git a/ui-tui/src/app/useComposerState.ts b/ui-tui/src/app/useComposerState.ts
+index 577379b4e9..9cfcfed6d5 100644
+--- a/ui-tui/src/app/useComposerState.ts
++++ b/ui-tui/src/app/useComposerState.ts
+@@ -138,6 +138,7 @@ interface DraftMark {
+ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions): UseComposerStateResult {
+   const [input, setInputState] = useState('')
+   const [inputBuf, setInputBufState] = useState<string[]>([])
++  const rustDiveGeneration = useRef(0)
+   // Bumped by every edit except a paste or attach result landing: a sibling
+   // paste's own insert must not read as the user editing the draft away.
+   const composerRevision = useRef(0)
+@@ -179,6 +180,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
+   const isFresh = useCallback((draft: DraftMark) => draft.revision === composerRevision.current, [])
+ 
+   const setInputBuf = useCallback<StateSetter<string[]>>(next => {
++    rustDiveGeneration.current++
+     bumpRevision()
+     inputBufRef.current = typeof next === 'function' ? next(inputBufRef.current) : next
+     setInputBufState(inputBufRef.current)
+@@ -205,6 +207,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
+   const setInput = useCallback((next: Parameters<StateSetter<string>>[0], fromBrowse = false) => {
+     const prev = inputRef.current
+     inputRef.current = typeof next === 'function' ? next(prev) : next
++    if (prev !== inputRef.current) { rustDiveGeneration.current++ }
+ 
+     // A continuation moves the line into inputBuf; the draft is still live.
+     if (inputRef.current ? !inputRef.current.startsWith(prev) : !inputBufRef.current.length) {
+@@ -229,6 +232,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
+   }, [bumpRevision, setPasteSpan])
+ 
+   const setComposerTokens = useCallback<StateSetter<ComposerToken[]>>(next => {
++    rustDiveGeneration.current++
+     tokensRef.current = typeof next === 'function' ? next(tokensRef.current) : next
+     setTokens(tokensRef.current)
+   }, [])
+@@ -1155,6 +1159,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
+   const refs = useMemo(
+     () => ({
+       inputGeneration,
++      rustDiveComposer: () => ({ generation: rustDiveGeneration.current, input: inputRef.current, buffered: inputBufRef.current.length > 0 }),
+       deferRestoreSubmit,
+       historyDraftRef,
+       historyRef,
+diff --git a/ui-tui/src/app/useMainApp.ts b/ui-tui/src/app/useMainApp.ts
+index c9a80b04df..bfae8cfabb 100644
+--- a/ui-tui/src/app/useMainApp.ts
++++ b/ui-tui/src/app/useMainApp.ts
+@@ -62,6 +62,7 @@ import { applyControlSnapshot } from './loopStatus.js'
+ import { $overlayState, capturePromptResponseGuard, hasSensitivePrompt, patchOverlayState } from './overlayStore.js'
+ import { $goodVibesTick } from './petFlashStore.js'
+ import { applyProcessSnapshot, type ProcessEntry } from './processRoster.js'
++import { isRustDiveCommand, resetRustDiveNativePrompt, RUSTDIVE_ENABLED, rustDiveInstruction } from './rustDiveDraft.js'
+ import { scrollWithSelectionBy } from './scroll.js'
+ import { respondToServerRequest } from './serverRequestStore.js'
+ import { mutateCanonicalSession } from './slash/canonicalSessionControls.js'
+@@ -78,6 +79,7 @@ import { useDrainQueueOnSettle } from './useDrainQueueOnSettle.js'
+ import { shouldDetachEditedHistoryInput, useInputHandlers } from './useInputHandlers.js'
+ import { useLongRunToolCharms } from './useLongRunToolCharms.js'
+ import { usePromptSuggestion } from './usePromptSuggestion.js'
++import { useRustDiveDraft } from './useRustDiveDraft.js'
+ import {
+   backendGaveUp,
+   backendGaveUpActivity,
+@@ -330,14 +332,17 @@ export function useMainApp(gw: GatewayClient) {
+ 
+   const [historyItems, setHistoryItemsState] = useState<Msg[]>(() => [{ kind: 'intro', role: 'system', text: '' }])
+   const [historyGeneration, setHistoryGeneration] = useState(0)
++  const rustDiveViewGeneration = useRef(0)
+ 
+   const setHistoryItems = useCallback<StateSetter<Msg[]>>(value => {
+     if (typeof value !== 'function') {
+       setHistoryGeneration(generation => generation + 1)
++      rustDiveViewGeneration.current++
++      if (RUSTDIVE_ENABLED) { resetRustDiveNativePrompt(gw) }
+     }
+ 
+     setHistoryItemsState(previous => capTranscriptHistory(typeof value === 'function' ? value(previous) : value))
+-  }, [])
++  }, [gw])
+ 
+   const [lastUserMsg, setLastUserMsg] = useState('')
+   const [stickyPrompt, setStickyPrompt] = useState('')
+@@ -969,7 +974,7 @@ export function useMainApp(gw: GatewayClient) {
+ 
+   sysRef.current = sys
+ 
+-  const { dispatchSubmission, send, sendQueued, submit, submitLiteral } = useSubmission({
++  const { dispatchSubmission, send, sendQueued, submit, submitLiteral, submitRustDive } = useSubmission({
+     appendMessage,
+     composerActions,
+     composerRefs,
+@@ -986,6 +991,34 @@ export function useMainApp(gw: GatewayClient) {
+   useDrainQueueOnSettle(ui, composerActions, composerRefs, sendQueued)
+   const promptSuggestion = usePromptSuggestion(ui, composerState, voiceRecording || voiceProcessing)
+   const liveInputRef = useRef(composerState.input)
++  const { arm: armRustDive, controls: rustDive, cancel: cancelRustDive } = useRustDiveDraft(gw, {
++    emptyComposer: () => {
++      const current = composerRefs.rustDiveComposer?.()
++      return current && !current.input && !current.buffered && !liveInputRef.current &&
++        !composerRefs.tokensRef.current.length && !composerRefs.queueRef.current.length &&
++        composerRefs.queueEditRef.current === null && !composerRefs.deferRestoreSubmit.current &&
++        !voiceRecording && !voiceProcessing
++        ? { view: rustDiveViewGeneration.current, composer: current.generation, input: composerRefs.inputGeneration.current }
++        : null
++    },
++    history: () => scrollRef.current?.isSticky() ? historyItemsRef.current : [],
++    submit: submitRustDive
++  })
++  const submitFromComposer = useCallback((value: string) => {
++    if (!isRustDiveCommand(value)) { return submit(value, true) }
++    cancelRustDive()
++    const current = composerRefs.rustDiveComposer?.()
++    if (!current || current.buffered || composerRefs.tokensRef.current.length || composerRefs.queueEditRef.current !== null ||
++        composerRefs.deferRestoreSubmit.current) { return sys('RustDive needs a standalone instruction with no attachments.') }
++    // Consume the local command instead of submitting/recording it as a prompt. The
++    // draft itself cannot write into the composer until the user clicks its control.
++    composerActions.clearIn()
++    liveInputRef.current = ''
++    if (!RUSTDIVE_ENABLED) { return sys('RustDive drafting is not enabled in this TUI.') }
++    const instruction = rustDiveInstruction(value)
++    if (!instruction) { return sys('Usage: /rustdive-draft <instruction> (1–512 UTF-8 bytes).') }
++    armRustDive(instruction)
++  }, [armRustDive, cancelRustDive, composerActions, composerRefs, submit, sys])
+ 
+   const { pagerPageSize } = useInputHandlers({
+     actions: {
+@@ -1555,12 +1588,13 @@ export function useMainApp(gw: GatewayClient) {
+           : null,
+       queueEditIdx: composerState.queueEditIdx,
+       queuedDisplay: composerState.queuedDisplay,
+-      submit,
++      rustDive,
++      submit: submitFromComposer,
+       suggestion: promptSuggestion,
+       updateInput,
+       voiceRecordKey
+     }),
+-    [cols, composerActions, composerState, empty, pagerPageSize, promptSuggestion, submit, updateInput, voiceRecordKey]
++    [cols, composerActions, composerState, empty, pagerPageSize, promptSuggestion, rustDive, submitFromComposer, updateInput, voiceRecordKey]
+   )
+ 
+   // Pass current progress through unfrozen — streaming update throttling
+diff --git a/ui-tui/src/app/useRustDiveDraft.ts b/ui-tui/src/app/useRustDiveDraft.ts
+new file mode 100644
+index 0000000000..28bd560e20
+--- /dev/null
++++ b/ui-tui/src/app/useRustDiveDraft.ts
+@@ -0,0 +1,124 @@
++import { stringWidth, useStdin, useStdout, useTerminalFocus } from '@hermes/ink'
++import { useLayoutEffect, useRef, useState } from 'react'
++
++import { DASHBOARD_TUI_MODE, INLINE_MODE, TERMUX_TUI_MODE } from '../config/env.js'
++import type { GatewayClient } from '../gatewayClient.js'
++import { isRemoteShellSession } from '../lib/terminalSetup.js'
++import type { Msg } from '../types.js'
++
++import { $pendingRewind } from './backtrackStore.js'
++import { $isBlocked } from './overlayStore.js'
++import {
++  bindRustDiveTerminal, createRustDiveDraft, RUSTDIVE_ENABLED, RUSTDIVE_PREPARE, RUSTDIVE_RPC_MS, rustDiveFinalRow, type RustDivePin,
++  type RustDiveState
++} from './rustDiveDraft.js'
++import { $uiState, getUiState } from './uiStore.js'
++import { $voiceOutput } from './voiceReadAloud.js'
++
++export type RustDiveControls = {
++  state: RustDiveState | null
++  notice: string
++  click: (state: RustDiveState) => void
++  cancel: () => void
++}
++
++type ComposerPin = { view: number; composer: number; input: number }
++interface DraftView {
++  emptyComposer: () => ComposerPin | null
++  history: () => readonly Msg[]
++  submit: (draft: string, pin: RustDivePin, authorize: () => boolean) => void
++}
++
++// Preserve the literal, including repeated spaces. Only display line breaks are inserted.
++export function wrapRustDivePreview(draft: string, columns: number, rows: number): string[] | null {
++  const width = columns - 4 // the composer gutter and an extra spare cell on either side
++  if (columns < 44 || rows < 16) { return null }
++  const lines: string[] = []
++  let line = '', used = 0
++  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(draft)) {
++    const size = stringWidth(segment)
++    if (size < 1 || size > width) { return null }
++    if (used + size > width) {
++      lines.push(line)
++      line = ''
++      used = 0
++    }
++    line += segment
++    used += size
++  }
++  lines.push(line)
++  return lines.length <= rows - 12 ? lines : null
++}
++
++export function useRustDiveDraft(gw: GatewayClient, view: DraftView) {
++  const focused = useTerminalFocus()
++  const { stdin, isRawModeSupported, inputEmitter } = useStdin()
++  const { stdout } = useStdout()
++  const reportedFocus = useRef(false)
++  const [state, setState] = useState<RustDiveState | null>(null)
++  const [notice, setNotice] = useState('')
++  const live = useRef(view)
++  const pin = useRef<() => RustDivePin | null>(() => null)
++  const [draft] = useState(() => createRustDiveDraft({
++    pin: () => pin.current(),
++    finalRow: p => rustDiveFinalRow(live.current.history(), p),
++    prepare: (params, p, authorize) => gw.requestRustDive(RUSTDIVE_PREPARE, params, RUSTDIVE_RPC_MS, p.lease, authorize),
++    preview: (text, p) => wrapRustDivePreview(text, p.columns, p.rows),
++    submit: (text, p, authorize) => live.current.submit(text, p, authorize),
++    show: (next, message) => { setState(next); setNotice(message ?? '') }
++  }))
++
++  useLayoutEffect(() => {
++    live.current = view
++    pin.current = () => {
++      const ui = getUiState()
++      const info = ui.info as (typeof ui.info & { source?: unknown; profile_id?: unknown; desktop_protocol?: unknown })
++      const lease = RUSTDIVE_ENABLED ? gw.rustDiveLease(info?.profile_id) : undefined
++      const { sid, storedSid } = ui
++      const epoch = info?.execution_epoch
++      const generation = info?.execution_generation
++      if (!RUSTDIVE_ENABLED || !lease || DASHBOARD_TUI_MODE || INLINE_MODE || TERMUX_TUI_MODE ||
++          isRemoteShellSession(process.env) || process.env.TMUX || process.env.STY || /^RDP-/i.test(process.env.SESSIONNAME ?? '') ||
++          stdin !== process.stdin || stdout !== process.stdout || !stdin.isTTY || !stdin.isRaw || !isRawModeSupported ||
++          !stdout.isTTY || stdout.writableNeedDrain || stdout.columns < 44 || stdout.rows < 16 || !focused || !reportedFocus.current ||
++          (ui.mouseTracking !== 'all' && ui.mouseTracking !== 'buttons') ||
++          !sid || !storedSid || info?.source !== 'tui' || info.desktop_protocol !== 'hermes-gateway-v1' ||
++          !epoch || typeof generation !== 'number' || !Number.isSafeInteger(generation) ||
++          ui.gatewayConnected !== true || ui.status !== 'ready' || ui.busy || ui.compacting || ui.focusView ||
++          info.running !== false || info.queue_held || !Array.isArray(info.pending_submissions) || info.pending_submissions.length > 0 ||
++          $voiceOutput.get().enabled || $isBlocked.get() || $pendingRewind.get()) {
++        return null
++      }
++      const composer = live.current.emptyComposer()
++      return composer && { ...composer, sid, storedSid, epoch, generation, lease, columns: stdout.columns, rows: stdout.rows }
++    }
++    if (RUSTDIVE_ENABLED) { draft.validate() }
++  })
++
++  useLayoutEffect(() => {
++    if (!RUSTDIVE_ENABLED) { return }
++    const stopTerminal = bindRustDiveTerminal(inputEmitter, draft.cancel, active => { reportedFocus.current = active })
++    const ui = $uiState.listen(draft.validate)
++    const overlay = $isBlocked.listen(draft.validate)
++    const rewind = $pendingRewind.listen(draft.validate)
++    const voice = $voiceOutput.listen(draft.validate)
++    const resize = () => draft.cancel('RustDive draft cancelled; terminal resized.')
++    const continued = () => { reportedFocus.current = false; draft.cancel() }
++    stdout?.on('resize', resize)
++    if (process.platform !== 'win32') { process.on('SIGCONT', continued) }
++    return () => {
++      pin.current = () => null
++      reportedFocus.current = false
++      stopTerminal()
++      stdout?.off('resize', resize)
++      if (process.platform !== 'win32') { process.off('SIGCONT', continued) }
++      ui(); overlay(); rewind(); voice()
++      draft.dispose()
++    }
++  }, [draft, inputEmitter, stdout])
++
++  const controls: RustDiveControls | undefined = RUSTDIVE_ENABLED
++    ? { state, notice, click: current => void draft.click(current), cancel: () => { draft.cancel(); setNotice('') } }
++    : undefined
++  return { controls, arm: draft.arm, cancel: draft.cancel }
++}
+diff --git a/ui-tui/src/app/useSubmission.ts b/ui-tui/src/app/useSubmission.ts
+index a54ccdc2f1..17d94bd0e7 100644
+--- a/ui-tui/src/app/useSubmission.ts
++++ b/ui-tui/src/app/useSubmission.ts
+@@ -17,10 +17,11 @@ import { reportSlashCommand } from './createSlashHandler.js'
+ import type { BusyInputMode, ComposerActions, ComposerRefs, ComposerState, ComposerToken, SlashHandler } from './interfaces.js'
+ import { stagePastes } from './pasteStore.js'
+ import { applyQueuePlan, planQueueSlash } from './queueSlash.js'
++import { isRustDiveCommand, noteRustDiveNativePrompt, RUSTDIVE_ENABLED, type RustDivePin } from './rustDiveDraft.js'
+ import { findSlashCommand } from './slash/registry.js'
+ import { $slashCatalog } from './slashCatalog.js'
+ import { isRegistrySlashCommand } from './slashOffer.js'
+-import { submitPrompt } from './submissionCore.js'
++import { submitPrompt, submitRustDiveOnce } from './submissionCore.js'
+ import { captureDestination, isCurrentDestination, type SubmissionDestination } from './submissionDestination.js'
+ import { turnController } from './turnController.js'
+ import { getUiState, patchUiState } from './uiStore.js'
+@@ -132,7 +133,7 @@ export function useSubmission(opts: UseSubmissionOptions) {
+       showUserMessage = true,
+       displayText?: string,
+       expandOverride?: (value: string) => string,
+-      submitOpts: { attachments?: Array<{ path: string; mime: string }>; skipDetectDrop?: boolean; destination?: SubmissionDestination; queueItem?: QueueItem; behindTurn?: boolean } = {}
++      submitOpts: { attachments?: Array<{ path: string; mime: string }>; skipDetectDrop?: boolean; destination?: SubmissionDestination; queueItem?: QueueItem; behindTurn?: boolean; nativeComposer?: boolean } = {}
+     ) => {
+       // Read tokens off the ref, not render state: a paste immediately followed
+       // by Enter submits before React has re-rendered with the new token.
+@@ -142,6 +143,9 @@ export function useSubmission(opts: UseSubmissionOptions) {
+ 
+       const item =
+         submitOpts.queueItem ?? (destination.sid ? composerActions.stage?.(text, displayText, destination, submitOpts.attachments) : undefined)
++      if (RUSTDIVE_ENABLED && gw.isCanonical && submitOpts.nativeComposer && destination.sid && item?.submissionId) {
++        noteRustDiveNativePrompt(gw, destination.sid, item.submissionId)
++      }
+ 
+       submitPrompt(
+         text,
+@@ -334,13 +338,17 @@ export function useSubmission(opts: UseSubmissionOptions) {
+   )
+ 
+   const dispatchSubmission = useCallback(
+-    (input: string | QueueItem) => {
++    (input: string | QueueItem, nativeComposer = false) => {
+       if (typeof input !== 'string') {
+         return sendQueued(input)
+       }
+ 
+       const full = input
+ 
++      // Only the native composer callback may arm this. Never run it through
++      // slash telemetry, shell/interpolation, slash.exec, or prompt admission.
++      if (isRustDiveCommand(full)) { return }
++
+       if (!full.trim()) {
+         return
+       }
+@@ -518,7 +526,7 @@ export function useSubmission(opts: UseSubmissionOptions) {
+         )
+       }
+ 
+-      journaled(() => send(submission.text, true, submission.display, value => value, { attachments: submission.attachments }))
++      journaled(() => send(submission.text, true, submission.display, value => value, { attachments: submission.attachments, nativeComposer }))
+     },
+     [
+       appendMessage,
+@@ -537,7 +545,8 @@ export function useSubmission(opts: UseSubmissionOptions) {
+   )
+ 
+   const submit = useCallback(
+-    (value: string) => {
++    (value: string, nativeComposer = false) => {
++      if (isRustDiveCommand(value)) { return }
+       if (composerState.completions.length) {
+         const row = composerState.completions[composerState.compIdx]
+ 
+@@ -607,7 +616,7 @@ export function useSubmission(opts: UseSubmissionOptions) {
+         return
+       }
+ 
+-      dispatchSubmission(full)
++      dispatchSubmission(full, nativeComposer)
+     },
+     [appendMessage, composerActions, composerRefs, composerState, dispatchSubmission, gw, sys]
+   )
+@@ -629,7 +638,11 @@ export function useSubmission(opts: UseSubmissionOptions) {
+     [send]
+   )
+ 
+-  return { dispatchSubmission, send, sendQueued, submit, submitLiteral }
++  const submitRustDive = useCallback((value: string, pin: RustDivePin, authorize: () => boolean) => {
++    submitRustDiveOnce(value, pin, authorize, { appendMessage, gw, setLastUserMsg, sys })
++  }, [appendMessage, gw, setLastUserMsg, sys])
++
++  return { dispatchSubmission, send, sendQueued, submit, submitLiteral, submitRustDive }
+ }
+ 
+ export interface UseSubmissionOptions {
+diff --git a/ui-tui/src/components/appLayout.tsx b/ui-tui/src/components/appLayout.tsx
+index 70148bfd32..45027450a5 100644
+--- a/ui-tui/src/components/appLayout.tsx
++++ b/ui-tui/src/components/appLayout.tsx
+@@ -44,6 +44,7 @@ import { MessageLine } from './messageLine.js'
+ import { PasteHint } from './pasteSections.js'
+ import { QueuedMessages } from './queuedMessages.js'
+ import { RewindFocusScroller, useBacktrackHint, useRewindFocusIndex } from './rewindFocus.js'
++import { RustDiveDraftControls } from './rustDiveDraftControls.js'
+ import { LiveTodoPanel, StreamingAssistant } from './streamingAssistant.js'
+ import { type InputCursorSnapshot, TextInput, type TextInputMouseApi } from './textInput.js'
+ 
+@@ -514,6 +515,8 @@ const ComposerPane = memo(function ComposerPane({
+       <StatusRulePane at="top" composer={composer} nativeMode={nativeMode} status={status} />
+       <AmbientDock placement="dock-top" />
+ 
++      {!isBlocked && composer.rustDive && <RustDiveDraftControls controls={composer.rustDive} theme={ui.theme} />}
++
+       <Box
+         flexDirection="column"
+         marginTop={nativeMode || ui.statusBar === 'top' ? 0 : 1}
+diff --git a/ui-tui/src/components/rustDiveDraftControls.tsx b/ui-tui/src/components/rustDiveDraftControls.tsx
+new file mode 100644
+index 0000000000..9180b57a03
+--- /dev/null
++++ b/ui-tui/src/components/rustDiveDraftControls.tsx
+@@ -0,0 +1,94 @@
++import { Box, Text } from '@hermes/ink'
++import { useInsertionEffect, useRef } from 'react'
++
++import { rustDiveFrame, type RustDiveState } from '../app/rustDiveDraft.js'
++import type { RustDiveControls } from '../app/useRustDiveDraft.js'
++import type { Theme } from '../theme.js'
++
++interface InkMouse {
++  button: number
++  col: number
++  row: number
++  localCol: number
++  localRow: number
++  cellIsBlank: boolean
++  stopImmediatePropagation: () => void
++}
++
++function MouseButton({ label, color, state, onClick, previewRows = 0 }: {
++  label: string
++  color: string
++  state: RustDiveState
++  onClick: () => void
++  previewRows?: number
++}) {
++  const press = useRef<{ state: RustDiveState; col: number; row: number } | null>(null)
++  const commit = useRef(Infinity)
++  // Ink may render synchronously before layout effects. Pin the new button
++  // during mutation, so only a subsequently written frame makes it live.
++  useInsertionEffect(() => {
++    press.current = null
++    commit.current = rustDiveFrame()
++  }, [state])
++  const onLabel = (event: InkMouse) => event.button === 0 && event.cellIsBlank === false &&
++    event.localRow === 0 && event.localCol >= 0 && event.localCol < label.length &&
++    event.row >= previewRows && event.row < state.pin.rows && rustDiveFrame() > commit.current
++
++  return (
++    <Box
++      flexShrink={0}
++      width={label.length}
++      onMouseDown={(event: InkMouse) => {
++        press.current = onLabel(event) ? { state, col: event.col, row: event.row } : null
++        event.stopImmediatePropagation()
++      }}
++      onMouseDrag={(event: InkMouse) => {
++        press.current = null
++        event.stopImmediatePropagation()
++      }}
++      onMouseUp={(event: InkMouse) => {
++        const started = press.current
++        press.current = null
++        event.stopImmediatePropagation()
++        if (started?.state === state && started.col === event.col && started.row === event.row && onLabel(event)) {
++          onClick()
++        }
++      }}
++    >
++      <Text color={color}>{label}</Text>
++    </Box>
++  )
++}
++
++/** Protected, read-only staging in the native composer. Deliberately not a keyboard-focusable
++ * button or a TextInput value: Enter, paste and programmatic submit cannot acquire this draft. */
++export function RustDiveDraftControls({ controls, theme }: { controls: RustDiveControls; theme: Theme }) {
++  const { state, notice } = controls
++  if (!state) { return notice ? <Text color={theme.color.muted}>{notice}</Text> : null }
++
++  if (state.phase === 'review') {
++    return (
++      <Box flexDirection="column" flexShrink={0}>
++        <Text color={theme.color.label}>RustDive draft (read-only, not sent):</Text>
++        {state.lines.map((line, index) => <Text key={index} color={theme.color.text} wrap="truncate-end">{line}</Text>)}
++        <Box>
++          <MouseButton key="cancel-review" label="[Cancel]" color={theme.color.muted} state={state} onClick={controls.cancel} />
++          {/* The Draft and Send hitboxes never overlap horizontally. */}
++          <Box marginLeft={15}>
++            <MouseButton key="send" label="[Send this draft]" color={theme.color.accent} state={state}
++              previewRows={state.lines.length + 1} onClick={() => controls.click(state)} />
++          </Box>
++        </Box>
++      </Box>
++    )
++  }
++
++  return (
++    <Box gap={2} flexShrink={0}>
++      {state.phase === 'armed'
++        ? <MouseButton key="draft" label="[Draft in this pane]" color={theme.color.accent} state={state} onClick={() => controls.click(state)} />
++        : <Text color={theme.color.muted}>Preparing RustDive draft...</Text>}
++      <MouseButton key={state.phase} label="[Cancel]" color={theme.color.muted} state={state} onClick={controls.cancel} />
++    </Box>
++  )
++}
+diff --git a/ui-tui/src/entry.tsx b/ui-tui/src/entry.tsx
+index 961ddff022..d5c356a61f 100644
+--- a/ui-tui/src/entry.tsx
++++ b/ui-tui/src/entry.tsx
+@@ -7,6 +7,7 @@ import { writeSync } from 'node:fs'
+ 
+ import type { FrameEvent } from '@hermes/ink'
+ 
++import { noteRustDiveFrame, RUSTDIVE_ENABLED } from './app/rustDiveDraft.js'
+ import { setRpcErrorLogSink } from './app/userMessages.js'
+ import { DASHBOARD_TUI_MODE, NATIVE_MODE, TERMUX_TUI_MODE } from './config/env.js'
+ import { GatewayClient } from './gatewayClient.js'
+@@ -189,13 +190,13 @@ const [ink, { App }, { logFrameEvent }, { trackFrame }] = await Promise.all([
+   import('./lib/fpsStore.js')
+ ])
+ 
+-// Both consumers are undefined when their env flags are off; only attach
+-// onFrame when at least one is on so ink skips timing in the default case.
++// Attach onFrame only for opt-ins, so Ink skips its timing in the default case.
+ const onFrame =
+-  logFrameEvent || trackFrame
++  logFrameEvent || trackFrame || RUSTDIVE_ENABLED
+     ? (event: FrameEvent) => {
+         logFrameEvent?.(event)
+         trackFrame?.(event.durationMs)
++        if (RUSTDIVE_ENABLED) { noteRustDiveFrame(event) }
+       }
+     : undefined
+ 
+diff --git a/ui-tui/src/gatewayClient.ts b/ui-tui/src/gatewayClient.ts
+index 85873f3830..c6ea2305cd 100644
+--- a/ui-tui/src/gatewayClient.ts
++++ b/ui-tui/src/gatewayClient.ts
+@@ -1,8 +1,11 @@
+ /** Ink's gateway client: `@hermes/shared/gateway-client` wired to the `hermes --tui` launcher (its
+  *  bootstrap, `HERMES_TUI_*` overrides, launch tool-progress pin, i18n and crash-log breadcrumbs). */
++import { AsyncLocalStorage } from 'node:async_hooks'
++
+ import { type ConnectGateway, GatewayClient as SharedGatewayClient } from '@hermes/shared/gateway-client'
+ import { WebSocket as UndiciWebSocket } from 'undici'
+ 
++import { RUSTDIVE_ENABLED, RUSTDIVE_PREPARE, rustDiveWireParams } from './app/rustDiveDraft.js'
+ import { t } from './i18n/runtime.js'
+ import { launchToolProgress } from './launchOptions.js'
+ import { recordParentLifecycle } from './lib/parentLog.js'
+@@ -14,10 +17,28 @@ const REQUEST_TIMEOUT_MS = Math.max(30000, parseInt(process.env.HERMES_TUI_RPC_T
+ const envUrl = (name: 'HERMES_TUI_GATEWAY_URL' | 'HERMES_TUI_SIDECAR_URL') => () => process.env[name]?.trim() || null
+ 
+ export class GatewayClient extends SharedGatewayClient {
++  private rustDiveGrant: { profile: string } | undefined
++  private rustDiveConnection = 0
++  private readonly rustDiveCall = new AsyncLocalStorage<true>()
++
+   constructor(bootstrap: ConnectGateway = bootstrapLocalGateway) {
+     super({
+       attachUrl: envUrl('HERMES_TUI_GATEWAY_URL'),
+-      connect: bootstrap,
++      connect: RUSTDIVE_ENABLED && bootstrap === bootstrapLocalGateway ? async (start, recover) => {
++        const connection = ++this.rustDiveConnection
++        this.rustDiveGrant = undefined
++        const grant = await bootstrap(start, recover)
++        // The installed local bootstrap mints a canonical owner grant. A configured URL,
++        // hostname or terminal label alone is not a local-owner grant.
++        const url = new URL(grant.url)
++        if (connection === this.rustDiveConnection && (url.protocol === 'ws:' || url.protocol === 'wss:') &&
++            ['127.0.0.1', '[::1]'].includes(url.hostname) &&
++            url.pathname === '/api/ws' && !url.username && !url.password && !url.search && !url.hash &&
++            grant.protocols[0] === 'hermes-gateway-v1' && grant.profile_id && grant.instance_id) {
++          this.rustDiveGrant = { profile: grant.profile_id }
++        }
++        return grant
++      } : bootstrap,
+       fallbackWebSocket: UndiciWebSocket as unknown as typeof WebSocket,
+       terminalConnectFailure: error =>
+         isTerminalBootstrapFailure(error.message) ? error.message.match(/^gateway unavailable: .*$/m)?.[0] : undefined,
+@@ -30,4 +51,31 @@ export class GatewayClient extends SharedGatewayClient {
+       toolProgress: () => launchToolProgress()
+     })
+   }
++
++  rustDiveLease(profile: unknown): object | undefined {
++    return RUSTDIVE_ENABLED && this.attached && this.isCanonical && this.rustDiveGrant?.profile === profile &&
++      !envUrl('HERMES_TUI_GATEWAY_URL')() && !envUrl('HERMES_TUI_SIDECAR_URL')() ? this.rustDiveGrant : undefined
++  }
++
++  requestRustDive<T>(
++    method: typeof RUSTDIVE_PREPARE | 'prompt.submit', params: Record<string, unknown>, timeoutMs: number,
++    lease: object, authorize: () => boolean
++  ): Promise<T> {
++    const held = () => this.rustDiveGrant && this.rustDiveLease(this.rustDiveGrant.profile) === lease
++    if (!held()) {
++      return Promise.reject(new Error('RustDive local owner unavailable'))
++    }
++    return this.rustDiveCall.run(true, () => this.request<T>(
++      method, rustDiveWireParams(params, () => Boolean(held()) && authorize()), timeoutMs
++    ))
++  }
++
++  override start(): void {
++    // The shared client normally redials when a caller finds a closed socket. Neither the
++    // draft context nor the mouse-confirmed prompt may cross onto a redialled connection.
++    if (this.rustDiveCall.getStore()) { throw new Error('RustDive local owner disconnected') }
++    this.rustDiveConnection++
++    this.rustDiveGrant = undefined
++    super.start()
++  }
+ }
+diff --git a/ui-tui/src/hooks/useCompletion.ts b/ui-tui/src/hooks/useCompletion.ts
+index e034db86cd..d927c36b9b 100644
+--- a/ui-tui/src/hooks/useCompletion.ts
++++ b/ui-tui/src/hooks/useCompletion.ts
+@@ -5,6 +5,7 @@ import { rankSlashItems } from '@hermes/shared/slash-score'
+ import { useEffect, useRef, useState } from 'react'
+ 
+ import type { CompletionItem } from '../app/interfaces.js'
++import { isRustDiveCommand } from '../app/rustDiveDraft.js'
+ import { findSlashCommand } from '../app/slash/registry.js'
+ import { $slashCatalog } from '../app/slashCatalog.js'
+ import { isRetiredSlashCommand, tuiOffersSlashCommand } from '../app/slashOffer.js'
+@@ -73,6 +74,8 @@ export function completionRequestForInput(
+   | { method: 'complete.path'; params: { word: string; cwd?: string; session_id?: string }; replaceFrom: number }
+   | { method: 'complete.slash'; params: { text: string }; replaceFrom: number; skillsOnly?: boolean }
+   | null {
++  // The instruction is local to the armed control, never gateway autocomplete text.
++  if (isRustDiveCommand(input)) { return null }
+   const isSlashCommand = looksLikeSlashCommand(input)
+   const pathWord = isSlashCommand ? null : (input.match(TAB_PATH_RE)?.[1] ?? null)
+ 
