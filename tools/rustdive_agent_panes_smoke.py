@@ -350,6 +350,10 @@ def run(args, root, report):
             pattern = re.compile(rb'rd_owned_text_stop:(owner_before_uia|live_uia|native_preflight|'
                                  rb'missing_pinned_uia_editor|matching_editor|owner_before_send|'
                                  rb'freshness_window|native_keyboard)\r?\n')
+            sample = re.compile(rb'rd_owned_uia_sample:(startup|send|receive|decode|serial|late):'
+                                rb'([0-9]{1,5}):([0-9]{1,5})\r?\n')
+            outcome = re.compile(rb'rd_owned_uia_result:(slot_busy|slot_backoff|slot_deadline|'
+                                 rb'transport_timeout|transport_exit|transport_io|other)\r?\n')
             try:
                 for _ in range(512):
                     line = self.proc.stderr.readline(4096)
@@ -358,6 +362,13 @@ def run(args, root, report):
                     match = pattern.fullmatch(line)
                     if match and 'native_text_stop_stage' not in report:
                         report['native_text_stop_stage'] = match[1].decode('ascii')
+                    match = sample.fullmatch(line)
+                    if match:
+                        report['native_uia_sample'] = {'phase': match[1].decode('ascii'),
+                                                       'serial': int(match[2]), 'elapsed_ms': int(match[3])}
+                    match = outcome.fullmatch(line)
+                    if match:
+                        report['native_uia_result'] = match[1].decode('ascii')
             except (OSError, ValueError):
                 return
 

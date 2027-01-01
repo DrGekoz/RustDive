@@ -340,6 +340,34 @@ pub(crate) struct EditorSession {
     serial: u64,
 }
 
+// Diagnostic test branch: report a fixed phase, even when an outer timeout
+// cancels a pending send or receive. Never report provider data or identity.
+struct EditorSampleDiagnostic {
+    stage: &'static str,
+    serial: u64,
+    started: Instant,
+}
+
+impl Drop for EditorSampleDiagnostic {
+    fn drop(&mut self) {
+        if self.stage != "complete" && owned_editor_diagnostics() {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "rd_owned_uia_sample:{}:{}:{}",
+                self.stage,
+                self.serial,
+                self.started.elapsed().as_millis()
+            );
+        }
+    }
+}
+
+fn owned_editor_diagnostics() -> bool {
+    cfg!(debug_assertions)
+        && std::env::var_os("RUSTDIVE_DIAG_OWNED_TEXT").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+}
+
 impl EditorSession {
     /// Once a character query was sent, a lost or mismatched reply must
     /// stop the remaining text. Never restart the helper mid-action.
@@ -353,6 +381,11 @@ impl EditorSession {
         executable: &std::path::Path,
     ) -> Result<Reply, DesktopError> {
         let started = Instant::now();
+        let mut diag = EditorSampleDiagnostic {
+            stage: "startup",
+            serial: self.serial + 1,
+            started,
+        };
         let helper = match self.helper.take() {
             Some(helper) => helper,
             None if self.serial == 0 => {
@@ -374,14 +407,22 @@ impl EditorSession {
             None => return Err(transport_error(HelperError::Exited)),
         };
         self.serial += 1;
+        diag.stage = "send";
         helper
             .send(self.serial.to_be_bytes().to_vec())
             .await
             .map_err(transport_error)?;
+        diag.stage = "receive";
         let bytes = helper.receive().await.map_err(transport_error)?;
+        diag.stage = "decode";
         let (serial, reply): (u64, Reply) =
             serde_json::from_slice(&bytes).map_err(|_| transport_error(HelperError::Io))?;
-        if serial != self.serial || started.elapsed() >= STATELESS_TIMEOUT {
+        if serial != self.serial {
+            diag.stage = "serial";
+            return Err(transport_error(HelperError::TimedOut));
+        }
+        if started.elapsed() >= STATELESS_TIMEOUT {
+            diag.stage = "late";
             return Err(transport_error(HelperError::TimedOut));
         }
         if matches!(
@@ -393,6 +434,7 @@ impl EditorSession {
         ) {
             self.helper = Some(helper);
         }
+        diag.stage = "complete";
         Ok(reply)
     }
 }
@@ -448,7 +490,27 @@ impl super::SemanticCoordinator {
                 })
             })
             .await
-            .map_err(|_| EntryReason::QueryFailed)?;
+            .map_err(|error| {
+                if owned_editor_diagnostics() {
+                    let stage = match &error {
+                        DesktopError::Unavailable(s) if s == "Semantic helper busy" => "slot_busy",
+                        DesktopError::Unavailable(s) if s == "Semantic helper restarting" => {
+                            "slot_backoff"
+                        }
+                        DesktopError::Unavailable(s) if s == "Semantic helper timed out" => {
+                            "slot_deadline"
+                        }
+                        DesktopError::Backend(s) if s == "UIA helper: TimedOut" => {
+                            "transport_timeout"
+                        }
+                        DesktopError::Backend(s) if s == "UIA helper: Exited" => "transport_exit",
+                        DesktopError::Backend(s) if s == "UIA helper: Io" => "transport_io",
+                        _ => "other",
+                    };
+                    let _ = writeln!(io::stderr().lock(), "rd_owned_uia_result:{stage}");
+                }
+                EntryReason::QueryFailed
+            })?;
         match reply {
             Reply::Entry {
                 window,
