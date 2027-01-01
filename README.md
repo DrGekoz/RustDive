@@ -56,6 +56,8 @@ $env:RUSTDIVE_JEV_PROVIDER = 'typesafe'
 .\target\debug\deskdive.exe run --text-only
 ```
 
+If you unpacked a RustDive Windows preview, use `.\RustDive.exe run --text-only` instead of the debug build path.
+
 Hosted mode uses the same TypeSafe System One API as JevDive: `https://api.typesafe.ai/v1/systemone`, model `jev-latest`, and the process key for authentication. Set the variables before starting the RustDive owner; a running owner does not pick up a new shell's environment. Hosted mode ignores the loopback endpoint and model settings. On a qualifying native target miss with exactly one eligible match, the Choice sends only the fixed allowlisted requested label, the matched native control role, and constant question criteria. Screenshots, audio, raw user input, editable values, other control labels, window titles and identifiers, and terminal data are not sent. Hosted charges may apply. A refusal or provider error does not switch providers or dispatch input.
 
 The [CUA jev-use contract](https://github.com/trycua/cua/blob/cua-driver-rs-v0.90.0/skills/jev-use/SKILL.md) separates choose, act, and verify. Native routing stays first. The fallback is limited to a single left click on an allowlisted native control. A denied, stale, ambiguous, or already dispatched action cannot switch executors. The adapter uses current UIA snapshots, not a continuous CUA video feed.
@@ -119,11 +121,13 @@ The live Kev benchmark proves selection and delivery on two owned fixture contro
 
 The ignored TypeSafe smoke is separate from ordinary Cargo/CI runs. In a disposable interactive Windows session, set the two hosted environment variables above and have `TYPESAFE_API_KEY` already in the environment. You do not need to launch the app. The smoke uses Python 3 and attempts one hosted Choice for synthetic `zoom in`. To pass, it must witness exactly one independent `WM_COMMAND` from the freshly owned background button, no duplicate receipt, and unchanged foreground and focus. This is adapter-only, not native-owner routing, a real-desktop benchmark, or release acceptance. Hosted charges may apply.
 
+The combined Windows preview (`c9e9e9a`) passed that live TypeSafe smoke with CUA Driver v0.84.0 and no loopback endpoint configured: the `zoom in` fixture recorded one `WM_COMMAND`, no duplicate, and unchanged foreground/focus. The same preview passed 12 offline CUA tests and 2 native-admission guard tests. Strict combined Clippy reported an unchanged Frame Tap lint; this is not a full-suite or release pass.
+
 ```powershell
 $env:RUSTDIVE_SMOKE_PYTHON = 'C:/tools/python.exe'
 $env:RUSTDIVE_TYPESAFE_SMOKE = '1'
 Remove-Item Env:RUSTDIVE_JEV_ENDPOINT -ErrorAction SilentlyContinue
-cargo test --locked --lib rustdive::cua::windows_smoke::cua_owned_win32_button_typesafe_choice -- --ignored --exact --nocapture
+cargo test --locked --features parakeet --lib rustdive::cua::windows_smoke::cua_owned_win32_button_typesafe_choice -- --ignored --exact --nocapture
 ```
 
 ```powershell
