@@ -35,7 +35,19 @@ pnpm install --frozen-lockfile --ignore-scripts
 node scripts/build/tui.mjs --source . --out C:/private-scratch/hermes-ink
 ```
 
-Launch the built `dist/entry.js` with Node using the isolated profile and its canonical local gateway. Set `HERMES_PYTHON` and `HERMES_PYTHON_SRC_ROOT` to your Hermes venv's Python and the pinned source checkout, and set `HERMES_TUI_RUSTDIVE_DRAFT=1` on that TUI process only. Do not set a custom gateway or sidecar URL. The stock Ink build and the plugin by itself do not add input handling.
+Launch the build in a real local terminal. For example, in a **new** PowerShell pane for the isolated profile (replace the example paths with your own):
+
+```powershell
+$env:HERMES_HOME = 'C:/private-scratch/hermes-test-home'
+$env:HERMES_RUNTIME_DIR = 'C:/private-scratch/hermes-test-runtime'
+$env:HERMES_PYTHON = 'C:/src/hermes-agent/.venv/Scripts/python.exe'
+$env:HERMES_PYTHON_SRC_ROOT = 'C:/src/hermes-agent'
+$env:HERMES_TUI_MOUSE_TRACKING = '1'
+$env:HERMES_TUI_RUSTDIVE_DRAFT = '1'
+& 'C:/tools/node.exe' 'C:/private-scratch/hermes-ink/dist/entry.js'
+```
+
+Use the checkout's normal local gateway bootstrap. Do not point this pane at a custom gateway or sidecar URL. Keep `display.mouse_tracking` at `buttons` or `all` in the isolated profile. The stock Ink build and the plugin by itself do not add input handling.
 
 1. In the focused Ink pane, finish a normal local turn with a visible, completed text reply. Partial, tool-mixed, ambiguous and pre-existing transcript rows do not qualify.
 2. With an empty composer, type `/rustdive-draft <instruction>`. This arms the UI locally without sending a prompt or reading the reply.
