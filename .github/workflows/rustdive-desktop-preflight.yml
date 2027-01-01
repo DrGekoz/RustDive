@@ -12,7 +12,7 @@ name: RustDive desktop host preflight
         description: Host-only preflight or one untimed native browser case
         type: choice
         default: preflight
-        options: [preflight, back, tabs, form, zoom, draft]
+        options: [preflight, back, tabs, form, zoom, draft, source]
 
 permissions:
   contents: read
@@ -65,13 +65,14 @@ jobs:
         if: inputs.scenario != 'preflight'
         shell: pwsh
         run: |
-          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py' }
+          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py'; source = 'rustdive_browser_page_source.py' }
           if (!$cases.ContainsKey($env:SCENARIO_PILOT) -or $env:BROWSER_PILOT -notin @('edge','opera-gx')) { throw 'unsupported browser pilot' }
           # Force an array even for a single flag, otherwise splatting a string splits its characters.
           [string[]]$extra = @(switch ($env:SCENARIO_PILOT) {
             'tabs' { @('--runner', 'windows-2022') }
             'zoom' { @('--scenario', 'zoom') }
             'draft' { @('--draft-pilot') }
+            'source' { @('--private-loopback-witness') }
           })
           $script = Join-Path 'tools' $cases[$env:SCENARIO_PILOT]
           python -I -B $script --browser $env:BROWSER_PILOT --witness-only --scratch $env:RUNNER_TEMP @extra
@@ -89,12 +90,13 @@ jobs:
         if: inputs.scenario != 'preflight'
         shell: pwsh
         run: |
-          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py' }
+          $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py'; source = 'rustdive_browser_page_source.py' }
           # Force an array even for a single flag, otherwise splatting a string splits its characters.
           [string[]]$extra = @(switch ($env:SCENARIO_PILOT) {
             'tabs' { @('--runner', 'windows-2022') }
             'zoom' { @('--scenario', 'zoom') }
             'draft' { @('--draft-pilot') }
+            'source' { @('--private-loopback-witness') }
           })
           $script = Join-Path 'tools' $cases[$env:SCENARIO_PILOT]
           $exe = Join-Path $pwd 'target/debug/deskdive.exe'
@@ -109,5 +111,9 @@ jobs:
             ${{ runner.temp }}/rustdive-edge-rd*/witness.json
             ${{ runner.temp }}/rustdive-opera-gx-rd*/execution.json
             ${{ runner.temp }}/rustdive-opera-gx-rd*/witness.json
+            ${{ runner.temp }}/rustdive-edge-draft-*/execution.json
+            ${{ runner.temp }}/rustdive-edge-draft-*/witness.json
+            ${{ runner.temp }}/rustdive-opera-gx-draft-*/execution.json
+            ${{ runner.temp }}/rustdive-opera-gx-draft-*/witness.json
           if-no-files-found: warn
           retention-days: 14
