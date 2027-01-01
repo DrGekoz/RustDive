@@ -334,8 +334,8 @@ class Binding:
                 'form_submission_or_page_resource_detected')
         return window, suffix, state
 
-    def wait(self, value, focus, resets, selected=None):
-        deadline = time.monotonic() + 12
+    def wait(self, value, focus, resets, selected=None, timeout=12):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             sample = self.sample()
             if sample:
@@ -450,13 +450,20 @@ def run(args, root, execution, observations, servers):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def ready():
-        return (PILOT_BROWSER['owned_profile_ready'](proc, executable, profile, args.browser)
-                and (fixture is None or fixture.snapshot()[1] == [1]))
+        profile_ready = PILOT_BROWSER['owned_profile_ready'](proc, executable, profile, args.browser)
+        fixture_ready = fixture is None or fixture.snapshot()[1] == [1]
+        if draft_pilot:
+            # Record failed prerequisites separately without logging the title,
+            # candidate text, executable path, or disposable profile contents.
+            execution['page_diagnostics'].update(owned_disposable_profile_ready=profile_ready,
+                                                 only_run_page_seen=fixture_ready)
+        return profile_ready and fixture_ready
 
     binding = Binding(proc, token, execution['page_diagnostics'], args.browser, ready)
     error = None
     try:
-        title, state = binding.wait('default', 'field', 0, selected=False if draft_pilot else None)
+        title, state = binding.wait('default', 'field', 0, selected=False if draft_pilot else None,
+                                    timeout=28 if draft_pilot else 12)
         if args.browser == 'opera-gx':
             execution.update({'browser_pid': proc.pid, 'owned_hwnd': binding.hwnd, 'transport': 'loopback'})
         observations.append({'stage': 'initial_value', **state})
