@@ -31,6 +31,7 @@ def fixture(nonce):
     import win32api as a
     import win32con as k
     import win32gui as g
+    import win32event as e
 
     C.WinDLL('user32').SetThreadDpiAwarenessContext(C.c_void_p(-4))
     title, cls = focus.fixture_title('B', nonce), focus.fixture_class(nonce)
@@ -81,6 +82,20 @@ def fixture(nonce):
     packet('ready')
 
     channel = queue.Queue(maxsize=2)
+    try:
+        wake = e.CreateEvent(None, False, False, None)
+    except Exception:
+        g.DestroyWindow(root)
+        raise
+    wake_lock = threading.Lock()
+    closed = False
+
+    def enqueue(request):
+        channel.put(request)
+        # The listener may outlive the UI thread while blocked on stdin or put().
+        with wake_lock:
+            if not closed:
+                e.SetEvent(wake)
 
     def listen():
         for line in sys.stdin.buffer:
@@ -92,16 +107,24 @@ def fixture(nonce):
                 break
             if not isinstance(request, dict) or request.get('nonce') != nonce:
                 break
-            channel.put(request)
-        channel.put(None)
-    threading.Thread(target=listen, daemon=True).start()
+            enqueue(request)
+        enqueue(None)
     end = time.monotonic() + 145
     try:
+        threading.Thread(target=listen, daemon=True).start()
         while time.monotonic() < end:
-            g.PumpWaitingMessages()
+            if g.PumpWaitingMessages():
+                return 2
             try:
-                q = channel.get(timeout=.006)
+                q = channel.get_nowait()
             except queue.Empty:
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    break
+                result = e.MsgWaitForMultipleObjects(
+                    (wake,), False, int(remaining * 1000) + 1, e.QS_ALLINPUT)
+                if result not in (e.WAIT_OBJECT_0, e.WAIT_OBJECT_0 + 1, e.WAIT_TIMEOUT):
+                    return 2
                 continue
             if q is None:
                 return 0
@@ -118,6 +141,9 @@ def fixture(nonce):
             else:
                 return 2
     finally:
+        with wake_lock:
+            closed = True
+            wake.Close()
         g.DestroyWindow(root)
     return 2
 
