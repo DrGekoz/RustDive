@@ -281,8 +281,13 @@ def exercise(args):
                 wait_screen(vt, args.send_label)
                 wait_screen(vt, DRAFT, timeout=8)
                 click(vt, args.send_label)
-                require(receipts.get(timeout=20) == ('prompt', DRAFT), 'confirmation did not send the exact draft')
-                vt.wait(CONFIRMED, timeout=20)
+                try:
+                    last = receipts.get(timeout=20)
+                except queue.Empty as exc:
+                    raise RuntimeError('confirmation yielded no provider receipt; owned synthetic screen:\n'
+                                       + Screen(vt.output).text()) from exc
+                require(last == ('prompt', DRAFT), f'confirmation did not send the exact draft: {last!r}')
+                wait_screen(vt, CONFIRMED, timeout=20)
                 require(receipts.empty(), 'extra model or draft request')
             finally:
                 vt.close()
