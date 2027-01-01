@@ -9,10 +9,10 @@ name: RustDive desktop host preflight
         default: edge
         options: [edge, opera-gx]
       scenario:
-        description: Host-only preflight or one untimed native browser case
+        description: Host-only preflight, one untimed native browser case, or an owned-window focus proof
         type: choice
         default: preflight
-        options: [preflight, back, tabs, form, zoom, draft]
+        options: [preflight, back, tabs, form, zoom, draft, focus-owner]
 
 permissions:
   contents: read
@@ -32,14 +32,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Test the evidence gate, not desktop tasks
+        if: inputs.scenario != 'focus-owner'
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: python -I -B -m unittest discover -s tools -p "test_rustdive*.py"
       - name: Verify Windows grants foreground to an owned fixture (no input)
+        if: inputs.scenario != 'focus-owner'
         run: python -I -B tools/rustdive_desktop_preflight.py --probe-owned-foreground
       - name: Prepare pinned Opera GX without starting it
-        if: inputs.scenario != 'preflight' && inputs.browser == 'opera-gx'
+        if: inputs.scenario != 'preflight' && inputs.scenario != 'focus-owner' && inputs.browser == 'opera-gx'
         shell: pwsh
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:ImageOS -ne 'win22') { throw 'runner not approved' }
@@ -62,7 +64,7 @@ jobs:
           if (!(Test-Path -LiteralPath (Join-Path $root '142.0.6098.68/opera.exe')) -and
               !(Test-Path -LiteralPath (Join-Path $root 'opera.exe'))) { throw 'Opera GX browser image missing' }
       - name: Witness only the owned initial browser state
-        if: inputs.scenario != 'preflight'
+        if: inputs.scenario != 'preflight' && inputs.scenario != 'focus-owner'
         shell: pwsh
         run: |
           $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py' }
@@ -75,6 +77,14 @@ jobs:
           })
           $script = Join-Path 'tools' $cases[$env:SCENARIO_PILOT]
           python -I -B $script --browser $env:BROWSER_PILOT --witness-only --scratch $env:RUNNER_TEMP @extra
+      - name: Verify the focus proof is on a disposable hosted runner
+        if: inputs.scenario == 'focus-owner'
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:ImageOS -ne 'win22') { throw 'runner not approved' }
+      - name: Test the focus proof receipt validator offline
+        if: inputs.scenario == 'focus-owner'
+        run: python -I -B -m unittest discover -s tools -p "test_rustdive_window_focus_proof.py"
       - name: Build RustDive from this checkout
         if: inputs.scenario != 'preflight'
         env:
@@ -86,7 +96,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.101.0 build --locked --bin deskdive
       - name: Execute exactly one RustDive native pilot
-        if: inputs.scenario != 'preflight'
+        if: inputs.scenario != 'preflight' && inputs.scenario != 'focus-owner'
         shell: pwsh
         run: |
           $cases = @{ back = 'rustdive_edge_acceptance.py'; tabs = 'rustdive_edge_tabs.py'; form = 'rustdive_edge_form.py'; zoom = 'rustdive_browser_find_zoom.py'; draft = 'rustdive_edge_form.py' }
@@ -100,7 +110,7 @@ jobs:
           $exe = Join-Path $pwd 'target/debug/deskdive.exe'
           python -I -B $script --browser $env:BROWSER_PILOT --scratch $env:RUNNER_TEMP --exe $exe @extra
       - name: Retain redacted, separate execution and witness receipts
-        if: always() && inputs.scenario != 'preflight'
+        if: always() && inputs.scenario != 'preflight' && inputs.scenario != 'focus-owner'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ inputs.browser }}-${{ inputs.scenario }}-receipts
@@ -110,4 +120,22 @@ jobs:
             ${{ runner.temp }}/rustdive-opera-gx-rd*/execution.json
             ${{ runner.temp }}/rustdive-opera-gx-rd*/witness.json
           if-no-files-found: warn
+          retention-days: 14
+      - name: Run the owned-window focus proof
+        if: inputs.scenario == 'focus-owner'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tools/rustdive_window_focus_proof.py'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'target/debug/deskdive.exe'
+          $report = Join-Path $env:RUNNER_TEMP 'rustdive-window-focus-proof.json'
+          python -I -B $script --exe $exe --scratch $env:RUNNER_TEMP --report $report
+          exit $LASTEXITCODE
+      - name: Retain only the redacted owned-window focus report
+        if: always() && inputs.scenario == 'focus-owner'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: focus-owner-proof
+          path: ${{ runner.temp }}/rustdive-window-focus-proof.json
+          if-no-files-found: error
           retention-days: 14

@@ -58,6 +58,44 @@ cargo test --locked --features parakeet --lib desktop::win32::wgc::owned_window_
 
 See [release acceptance](../docs/rustdive-acceptance.md). None of these diagnostics counts toward the 100 distinct real application tasks. The inherited read-only capture benchmark is separate, as are Rust unit and protocol tests.
 
+## Owned-window focus proof
+
+On a disposable, unlocked, interactive Windows desktop, the harness opens two owned Win32 windows. The foreground source grants the exact RustDive test child permission to request foreground through Windows' supported cooperative mechanism. The harness calls RustDive's real native MCP `focus_window` for the other owned window, checks the exact Windows foreground handle, and independently checks that the target receives a harmless test key. An MCP acknowledgement alone is not evidence of focus. The harness needs no browser, driver, account, credentials or network.
+
+Run from the repository root in PowerShell with a built `deskdive.exe`. Use an existing absolute scratch directory and a report path that does not exist yet:
+
+```powershell
+$exe = (Resolve-Path -LiteralPath './target/debug/deskdive.exe').Path
+$scratch = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+$report = Join-Path $scratch "rustdive-window-focus-proof-$([guid]::NewGuid()).json"
+python -I -B tools/rustdive_window_focus_proof.py --exe $exe --scratch $scratch --report $report
+$proofExit = $LASTEXITCODE
+if (Test-Path -LiteralPath $report -PathType Leaf) { Get-Content -LiteralPath $report -Raw }
+"Proof exit code: $proofExit"
+```
+
+Try without manual interaction first. Only if automation cannot acquire the source foreground, repeat with a new report path and add `--wait-for-source 20`; while it waits, activate only the disposable source window once, never the target. If the source is still unavailable, treat the proof as blocked, not passed.
+
+For the exact Windows 11 package check, run locally on Windows 11 with `$exe` set to the packaged `RustDive.exe`'s absolute path, not the checkout build. Append `--expected-sha256 $expectedSha256` with the trusted digest for that executable.
+
+To dispatch the hosted proof, set `$ref` to a published branch containing the workflow and harness. `browser` is ignored for `focus-owner`. Use a fresh dispatch for each receipt:
+
+```powershell
+$ref = 'branch-containing-the-focus-proof'
+gh workflow run rustdive-desktop-preflight.yml --repo DrGekoz/RustDive --ref $ref -f scenario=focus-owner
+gh run list --repo DrGekoz/RustDive --workflow rustdive-desktop-preflight.yml --branch $ref --event workflow_dispatch
+```
+
+Set `$runId` to the ID of that specific dispatch (from its URL or the list), then watch it and download the redacted JSON if produced, even on a failed run:
+
+```powershell
+gh run watch $runId --repo DrGekoz/RustDive --exit-status
+gh run download $runId --repo DrGekoz/RustDive --name focus-owner-proof --dir "./focus-owner-$runId"
+Get-Content -LiteralPath "./focus-owner-$runId/rustdive-window-focus-proof.json" -Raw
+```
+
+The hosted scenario builds a locked checkout binary on GitHub's disposable `windows-2022` runner (Windows Server 2022), with no browser setup or manual activation. It retains only the redacted focus JSON for 14 days. That report is separate from exact Windows 11 package evidence, TypeSafe live-model results, and the 100-task release corpus; it does not substitute for any of them.
+
 ## Real desktop acceptance
 
 Use an isolated interactive Windows desktop with the actual apps, disposable documents and a private clipboard. The read-only host check tests the process's input desktop; the optional owned-foreground check opens and closes one fixture, but never captures or sends input. A refusal means do not run foreground-bound cases there.
